@@ -6,7 +6,7 @@ export const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('itam_token');
+  const token = sessionStorage.getItem('itam_token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -17,8 +17,12 @@ api.interceptors.response.use(
   (res) => res,
   (err) => {
     if (err.response?.status === 401 && !window.location.pathname.includes('/login')) {
+      sessionStorage.removeItem('itam_token');
+      sessionStorage.removeItem('itam_user');
+      sessionStorage.removeItem('itam_last_activity');
       localStorage.removeItem('itam_token');
       localStorage.removeItem('itam_user');
+      localStorage.removeItem('itam_last_activity');
       window.location.href = '/login';
     }
     return Promise.reject(err);

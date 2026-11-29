@@ -33,7 +33,17 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserProfile | null>(() => {
-    const cached = localStorage.getItem('itam_user');
+    // Dọn token cũ từng lưu ở localStorage (đảm bảo đóng trình duyệt là hết phiên đăng nhập)
+    localStorage.removeItem('itam_token');
+    localStorage.removeItem('itam_user');
+    localStorage.removeItem('itam_last_activity');
+
+    const cached = sessionStorage.getItem('itam_user');
+    const token = sessionStorage.getItem('itam_token');
+    if (!token) {
+      sessionStorage.removeItem('itam_user');
+      return null;
+    }
     try {
       return cached ? JSON.parse(cached) : null;
     } catch {
@@ -44,19 +54,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateLocalUser = useCallback((next: UserProfile) => {
     setUser(next);
-    localStorage.setItem('itam_user', JSON.stringify(next));
+    sessionStorage.setItem('itam_user', JSON.stringify(next));
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    const token = localStorage.getItem('itam_token');
+    const token = sessionStorage.getItem('itam_token');
     if (!token) return;
     const res = await api.get('/auth/me');
     updateLocalUser(res.data);
   }, [updateLocalUser]);
 
   useEffect(() => {
-    const token = localStorage.getItem('itam_token');
+    const token = sessionStorage.getItem('itam_token');
     if (!token) {
+      setUser(null);
       setLoading(false);
       return;
     }
@@ -66,8 +77,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateLocalUser(res.data);
       })
       .catch(() => {
-        localStorage.removeItem('itam_token');
-        localStorage.removeItem('itam_user');
+        sessionStorage.removeItem('itam_token');
+        sessionStorage.removeItem('itam_user');
+        sessionStorage.removeItem('itam_last_activity');
         setUser(null);
       })
       .finally(() => setLoading(false));
@@ -75,13 +87,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (username: string, password: string) => {
     const res = await api.post('/auth/login', { username, password });
-    localStorage.setItem('itam_token', res.data.accessToken);
+    sessionStorage.setItem('itam_token', res.data.accessToken);
     updateLocalUser(res.data.user);
   };
 
   const logout = () => {
+    sessionStorage.removeItem('itam_token');
+    sessionStorage.removeItem('itam_user');
+    sessionStorage.removeItem('itam_last_activity');
     localStorage.removeItem('itam_token');
     localStorage.removeItem('itam_user');
+    localStorage.removeItem('itam_last_activity');
     setUser(null);
   };
 

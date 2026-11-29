@@ -92,13 +92,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     const timeoutMs = timeoutMin * 60_000;
     const ACTIVITY_KEY = 'itam_last_activity';
     let lastWrite = Date.now();
-    localStorage.setItem(ACTIVITY_KEY, String(lastWrite));
+    sessionStorage.setItem(ACTIVITY_KEY, String(lastWrite));
 
     const recordActivity = () => {
       const now = Date.now();
       if (now - lastWrite >= 5000) {
         lastWrite = now;
-        localStorage.setItem(ACTIVITY_KEY, String(now));
+        sessionStorage.setItem(ACTIVITY_KEY, String(now));
       }
     };
 
@@ -106,10 +106,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     events.forEach((ev) => window.addEventListener(ev, recordActivity, { passive: true }));
 
     const checkInterval = window.setInterval(() => {
-      const stored = Number(localStorage.getItem(ACTIVITY_KEY) || lastWrite);
+      const stored = Number(sessionStorage.getItem(ACTIVITY_KEY) || lastWrite);
       if (Date.now() - stored >= timeoutMs) {
         window.clearInterval(checkInterval);
-        localStorage.removeItem(ACTIVITY_KEY);
+        sessionStorage.removeItem(ACTIVITY_KEY);
         logout();
         navigate('/login?reason=timeout', { replace: true });
       }
@@ -232,20 +232,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             nextAssets !== prev.totalAssets ||
             nextAgentsOnline !== prev.agentsOnline;
 
-          if (pendingDelta > 0) {
-            pushToast({
-              kind: 'discovery',
-              title: `Phát hiện +${pendingDelta} thiết bị mới chờ duyệt`,
-              desc: `Hiện có ${nextPending} thiết bị đang chờ IT kiểm duyệt.`,
-              to: '/discovery',
-            });
-          }
           if (alertsDelta > 0) {
             pushToast({
               kind: 'alert',
-              title: `Có +${alertsDelta} cảnh báo cấu hình mới`,
-              desc: `Hiện có ${nextAlerts} cảnh báo / thay đổi chưa xác minh.`,
-              to: '/alerts',
+              title: `Có +${alertsDelta} thay đổi cấu hình mới`,
+              desc: `Hiện có ${nextAlerts} thay đổi cấu hình chờ xác minh.`,
+              to: '/alerts?tab=changes',
             });
           }
           if (anyChanged) {
@@ -758,13 +750,9 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             {/* Notification Bell Dropdown */}
             <div className="relative" ref={notifRef}>
               {(() => {
-                const discoveryNotifId = badges.pendingApproval > 0 ? `discovery-pending-${badges.pendingApproval}` : null;
-                const allNotifIds = [
-                  ...(discoveryNotifId ? [discoveryNotifId] : []),
-                  ...notifications.map((n: any) => String(n.id)),
-                ];
+                const configNotifications = notifications.filter((n: any) => n.scope === 'CHANGE');
+                const allNotifIds = configNotifications.map((n: any) => String(n.id));
                 const unreadCount = allNotifIds.filter((id) => !readNotifIds.includes(id)).length;
-                const isDiscoveryUnread = discoveryNotifId ? !readNotifIds.includes(discoveryNotifId) : false;
 
                 return (
                   <>
@@ -775,8 +763,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                         setMenuOpen(false);
                       }}
                       className="relative p-2 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-slate-100/80 transition-colors"
-                      title="Thông báo"
-                      aria-label="Thông báo"
+                      title="Thông báo thay đổi cấu hình"
+                      aria-label="Thông báo thay đổi cấu hình"
                       aria-expanded={notifOpen}
                     >
                       <Bell className="w-[18px] h-[18px]" />
@@ -791,7 +779,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                       <div className="fixed sm:absolute left-2 right-2 sm:left-auto sm:right-0 top-14 sm:top-auto sm:mt-2 sm:w-96 bg-white border border-line rounded-xl shadow-xl z-50 overflow-hidden">
                         <div className="px-4 py-3 border-b border-line flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-ink-primary">Thông báo</span>
+                            <span className="text-sm font-semibold text-ink-primary">Thông báo cấu hình</span>
                             {unreadCount > 0 && (
                               <span className="px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200 text-[10px] font-semibold tabular-nums">
                                 {unreadCount} chưa đọc
@@ -812,7 +800,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                               type="button"
                               onClick={() => {
                                 setNotifOpen(false);
-                                navigate('/alerts?tab=alerts');
+                                navigate('/alerts?tab=changes');
                               }}
                               className="text-xs font-medium text-brand hover:underline"
                             >
@@ -822,41 +810,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                         </div>
 
                         <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
-                          {discoveryNotifId && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                markNotifRead(discoveryNotifId);
-                                setNotifOpen(false);
-                                navigate('/discovery');
-                              }}
-                              className={`w-full text-left px-4 py-3 hover:bg-slate-50 flex items-start gap-3 transition-colors ${
-                                isDiscoveryUnread ? 'bg-sky-50/50' : 'bg-white opacity-80'
-                              }`}
-                            >
-                              <div className="w-8 h-8 rounded-full bg-sky-100 text-brand flex items-center justify-center shrink-0 mt-0.5">
-                                <Radar className="w-4 h-4" />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="text-xs font-semibold text-ink-primary">
-                                    Có {badges.pendingApproval} thiết bị mới chờ kiểm duyệt
-                                  </div>
-                                  {isDiscoveryUnread && <span className="w-2 h-2 rounded-full bg-brand shrink-0" />}
-                                </div>
-                                <div className="text-[11px] text-ink-muted mt-0.5">
-                                  Phát hiện từ Windows Agent / mạng nội bộ
-                                </div>
-                              </div>
-                            </button>
-                          )}
-
-                          {notifications.length === 0 && !discoveryNotifId ? (
+                          {configNotifications.length === 0 ? (
                             <div className="py-8 px-4 text-center text-xs text-ink-muted">
-                              Không có thông báo mới. Hệ thống đang hoạt động bình thường.
+                              Không có thay đổi cấu hình nào cần xác minh.
                             </div>
                           ) : (
-                            notifications.slice(0, 10).map((n: any) => {
+                            configNotifications.slice(0, 10).map((n: any) => {
                               const nid = String(n.id);
                               const isUnread = !readNotifIds.includes(nid);
                               const isCritical = n.severity === 'CRITICAL';

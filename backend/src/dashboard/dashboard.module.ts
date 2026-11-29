@@ -99,12 +99,8 @@ export class DashboardService {
     ).length;
     const agentsOnline = allAgents.length - agentsOffline;
 
-    const openAlertsCount = await this.prisma.alertEvent.count({
-      where: {
-        status: { in: ['NEW', 'ACKNOWLEDGED', 'IN_PROGRESS'] },
-      },
-    });
-    const unresolvedConfigAlerts = pendingConfigChanges + openAlertsCount;
+    // Chỉ đếm các thay đổi cấu hình chờ xác minh (không tính sự kiện đăng ký Agent mới / Discovery)
+    const unresolvedConfigAlerts = pendingConfigChanges;
 
     // 2. Software License KPIs & Expiry Analytics
     let totalLicenses = 0;
@@ -305,6 +301,15 @@ export class DashboardService {
     for (const al of alerts) {
       if (al.status === 'CLOSED' || al.status === 'IGNORED') continue;
       if (al.severity in sevCounts) sevCounts[al.severity as keyof typeof sevCounts]++;
+      // Không đưa thông báo đăng ký Agent mới (DISCOVERY) hoặc bản ghi trùng DeviceChange vào chuông thông báo / Alert Center
+      if (
+        al.category === 'DISCOVERY' ||
+        al.ruleCode === 'DEVICE_NEW_DISCOVERED' ||
+        al.source === 'AGENT_ENROLLMENT' ||
+        al.deviceChangeId
+      ) {
+        continue;
+      }
       openAssetAlerts.push({
         id: al.id,
         scope: 'ASSET',
