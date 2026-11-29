@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { ASSET_STATUS_META, SEVERITY_META, ALERT_STATUS_META, INVENTORY_STATUS_META } from '../utils/format';
 import { useAssetStatuses } from '../contexts/AssetStatusContext';
@@ -88,8 +89,8 @@ export const Modal: React.FC<{
   children: React.ReactNode;
 }> = ({ open, onClose, title, subtitle, maxWidth = 'max-w-2xl', children }) => {
   if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4 overflow-y-auto">
+  return createPortal(
+    <div className="fixed inset-0 !m-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4 overflow-y-auto">
       <div className={`w-full ${maxWidth} bg-white rounded-t-2xl sm:rounded-lg border border-line shadow-xl sm:my-8 overflow-hidden`}>
         <div className="flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-line bg-slate-50/70">
           <div className="min-w-0">
@@ -106,6 +107,7 @@ export const Modal: React.FC<{
         </div>
         <div className="p-4 sm:p-5 max-h-[82vh] sm:max-h-[80vh] overflow-y-auto">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
