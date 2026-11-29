@@ -23,6 +23,12 @@ export class DiscoveryController {
     return this.discoveryService.createNetwork(body);
   }
 
+  @Patch('networks/:id')
+  @RequirePermissions('discovery.scan')
+  updateNetwork(@Param('id') id: string, @Body() body: any) {
+    return this.discoveryService.updateNetwork(id, body);
+  }
+
   @Delete('networks/:id')
   @RequirePermissions('discovery.scan')
   deleteNetwork(@Param('id') id: string) {

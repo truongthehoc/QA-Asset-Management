@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ConflictException } from '@nestjs/common';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import * as dns from 'dns/promises';
@@ -46,20 +46,66 @@ export class DiscoveryService {
     });
   }
 
+  private validateCidr(raw: string): string {
+    const cidr = (raw || '').trim();
+    const m = cidr.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+    if (!m) {
+      throw new BadRequestException(
+        'Dải CIDR không hợp lệ. Vui lòng nhập theo định dạng IPv4/Prefix (VD: 10.30.11.0/24 hoặc 192.168.10.0/24).',
+      );
+    }
+    const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+    const prefix = Number(m[5]);
+    if (octets.some((o) => o < 0 || o > 255) || prefix < 8 || prefix > 32) {
+      throw new BadRequestException(
+        'Dải CIDR không hợp lệ (mỗi octet từ 0–255, prefix từ /8 đến /32; phổ biến nhất là /24, VD: 10.30.11.0/24).',
+      );
+    }
+    return `${octets.join('.')}/${prefix}`;
+  }
+
   async createNetwork(body: { name: string; cidr: string; vlan?: string; description?: string }) {
-    if (!body.name || !body.cidr) throw new BadRequestException('Vui lòng nhập tên mạng và dải CIDR.');
+    const name = (body.name || '').trim();
+    if (!name || !body.cidr) throw new BadRequestException('Vui lòng nhập tên mạng và dải CIDR.');
+    const cidr = this.validateCidr(body.cidr);
+    const dup = await this.prisma.scanNetwork.findUnique({ where: { cidr } });
+    if (dup) throw new ConflictException(`Dải mạng "${cidr}" đã tồn tại.`);
     return this.prisma.scanNetwork.create({
       data: {
-        name: body.name.trim(),
-        cidr: body.cidr.trim(),
-        vlan: body.vlan || null,
-        description: body.description || null,
+        name,
+        cidr,
+        vlan: body.vlan?.trim() || null,
+        description: body.description?.trim() || null,
+      },
+    });
+  }
+
+  async updateNetwork(id: string, body: { name?: string; cidr?: string; vlan?: string; description?: string }) {
+    const existing = await this.prisma.scanNetwork.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Không tìm thấy dải mạng.');
+    const name = body.name !== undefined ? body.name.trim() : existing.name;
+    if (!name) throw new BadRequestException('Tên khu vực / mạng không được để trống.');
+    const cidr = body.cidr !== undefined ? this.validateCidr(body.cidr) : existing.cidr;
+    if (cidr !== existing.cidr) {
+      const dup = await this.prisma.scanNetwork.findUnique({ where: { cidr } });
+      if (dup) throw new ConflictException(`Dải mạng "${cidr}" đã tồn tại.`);
+    }
+    return this.prisma.scanNetwork.update({
+      where: { id },
+      data: {
+        name,
+        cidr,
+        vlan: body.vlan !== undefined ? body.vlan?.trim() || null : existing.vlan,
+        description: body.description !== undefined ? body.description?.trim() || null : existing.description,
       },
     });
   }
 
   async deleteNetwork(id: string) {
-    return this.prisma.scanNetwork.delete({ where: { id } });
+    const existing = await this.prisma.scanNetwork.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Không tìm thấy dải mạng.');
+    await this.prisma.scanNetwork.delete({ where: { id } });
+    return { deleted: true };
   }
 
   async listScans() {

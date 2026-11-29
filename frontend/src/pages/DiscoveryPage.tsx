@@ -11,6 +11,8 @@ import {
   Cpu,
   Terminal,
   RotateCcw,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
@@ -20,7 +22,7 @@ import { formatDateTime, formatRelativeTime } from '../utils/format';
 
 export const DiscoveryPage: React.FC = () => {
   const { can } = useAuth();
-  const { prompt } = useDialog();
+  const { prompt, confirm } = useDialog();
   const [tab, setTab] = useState<'pending' | 'all' | 'agents' | 'networks'>('pending');
   const [devices, setDevices] = useState<any[]>([]);
   const [agents, setAgents] = useState<any[]>([]);
@@ -31,9 +33,11 @@ export const DiscoveryPage: React.FC = () => {
   const [scanningId, setScanningId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Add Network Modal
+  // Add / Edit Network Modal
   const [netModalOpen, setNetModalOpen] = useState(false);
+  const [editingNetwork, setEditingNetwork] = useState<any>(null);
   const [netForm, setNetForm] = useState({ name: '', cidr: '', vlan: '', description: '' });
+  const [netFormErr, setNetFormErr] = useState('');
 
   const loadAll = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -104,12 +108,60 @@ export const DiscoveryPage: React.FC = () => {
     }
   };
 
-  const handleCreateNetwork = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await api.post('/discovery/networks', netForm);
-    setNetModalOpen(false);
+  const openCreateNetwork = () => {
+    setEditingNetwork(null);
     setNetForm({ name: '', cidr: '', vlan: '', description: '' });
-    loadAll();
+    setNetFormErr('');
+    setNetModalOpen(true);
+  };
+
+  const openEditNetwork = (net: any) => {
+    setEditingNetwork(net);
+    setNetForm({
+      name: net.name || '',
+      cidr: net.cidr || '',
+      vlan: net.vlan || '',
+      description: net.description || '',
+    });
+    setNetFormErr('');
+    setNetModalOpen(true);
+  };
+
+  const handleSaveNetwork = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNetFormErr('');
+    try {
+      if (editingNetwork) {
+        await api.patch(`/discovery/networks/${editingNetwork.id}`, netForm);
+        setFeedback({ type: 'ok', text: `Đã cập nhật dải mạng "${netForm.name.trim()}" (${netForm.cidr.trim()}).` });
+      } else {
+        await api.post('/discovery/networks', netForm);
+        setFeedback({ type: 'ok', text: `Đã thêm dải mạng "${netForm.name.trim()}" (${netForm.cidr.trim()}).` });
+      }
+      setNetModalOpen(false);
+      setEditingNetwork(null);
+      setNetForm({ name: '', cidr: '', vlan: '', description: '' });
+      loadAll();
+    } catch (err: any) {
+      setNetFormErr(err.response?.data?.message || 'Không thể lưu dải mạng.');
+    }
+  };
+
+  const handleDeleteNetwork = async (net: any) => {
+    const ok = await confirm({
+      title: 'Xóa dải mạng LAN',
+      message: `Xác nhận xóa dải mạng "${net.name}" (${net.cidr})? Lịch sử quét gắn với dải mạng này cũng sẽ bị xóa.`,
+      confirmLabel: 'Xóa dải mạng',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/discovery/networks/${net.id}`);
+      setFeedback({ type: 'err', text: `Đã xóa dải mạng "${net.name}" (${net.cidr}).` });
+      loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.response?.data?.message || 'Không thể xóa dải mạng.' });
+    }
   };
 
   const handleRevokeAgent = async (agent: any) => {
@@ -382,7 +434,7 @@ export const DiscoveryPage: React.FC = () => {
                 <p className="text-xs text-ink-muted">LAN Discovery hỗ trợ phát hiện thiết bị và tìm máy chưa cài Windows Agent.</p>
               </div>
               {can('discovery.scan') && (
-                <button onClick={() => setNetModalOpen(true)} className="btn-primary text-xs">
+                <button onClick={openCreateNetwork} className="btn-primary text-xs">
                   <Plus className="w-3.5 h-3.5" /> Thêm dải mạng
                 </button>
               )}
@@ -409,14 +461,32 @@ export const DiscoveryPage: React.FC = () => {
                       <td className="td-cell text-xs text-ink-secondary">{n.description || '—'}</td>
                       <td className="td-cell text-right">
                         {can('discovery.scan') && (
-                          <button
-                            disabled={scanningId === n.id}
-                            onClick={() => handleRunScan(n.id)}
-                            className="btn-primary px-2.5 py-1.5 text-xs"
-                          >
-                            <Play className="w-3.5 h-3.5" />
-                            {scanningId === n.id ? 'Đang quét...' : 'Quét ngay'}
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              disabled={scanningId === n.id}
+                              onClick={() => handleRunScan(n.id)}
+                              className="btn-primary px-2.5 py-1.5 text-xs"
+                            >
+                              <Play className="w-3.5 h-3.5" />
+                              {scanningId === n.id ? 'Đang quét...' : 'Quét ngay'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditNetwork(n)}
+                              className="btn-secondary px-2 py-1.5 text-xs"
+                              title="Chỉnh sửa dải mạng"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteNetwork(n)}
+                              className="btn-secondary text-red-600 hover:bg-red-50 px-2 py-1.5 text-xs"
+                              title="Xóa dải mạng"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -465,30 +535,49 @@ export const DiscoveryPage: React.FC = () => {
         </div>
       )}
 
-      {/* Add Network Modal */}
-      <Modal open={netModalOpen} onClose={() => setNetModalOpen(false)} title="Khai báo dải mạng LAN Discovery" maxWidth="max-w-lg">
-        <form onSubmit={handleCreateNetwork} className="space-y-3.5">
+      {/* Add / Edit Network Modal */}
+      <Modal
+        open={netModalOpen}
+        onClose={() => setNetModalOpen(false)}
+        title={editingNetwork ? 'Chỉnh sửa dải mạng LAN Discovery' : 'Khai báo dải mạng LAN Discovery'}
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleSaveNetwork} className="space-y-3.5">
+          {netFormErr && (
+            <div className="p-3 rounded-md bg-red-50 border border-red-200 text-red-700 text-xs">
+              {netFormErr}
+            </div>
+          )}
           <div>
             <label className="label-field">Tên khu vực / VLAN <span className="text-red-500">*</span></label>
-            <input required value={netForm.name} onChange={(e) => setNetForm({ ...netForm, name: e.target.value })} className="input-field" placeholder="Nhập tên khu vực hoặc VLAN" />
+            <input required value={netForm.name} onChange={(e) => setNetForm({ ...netForm, name: e.target.value })} className="input-field" placeholder="VD: Mạng Văn phòng Tầng 3" />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="label-field">Dải IP (CIDR) <span className="text-red-500">*</span></label>
-              <input required value={netForm.cidr} onChange={(e) => setNetForm({ ...netForm, cidr: e.target.value })} className="input-field font-mono" placeholder="Nhập dải IP" />
+              <input
+                required
+                value={netForm.cidr}
+                onChange={(e) => setNetForm({ ...netForm, cidr: e.target.value })}
+                className="input-field font-mono"
+                placeholder="VD: 10.30.11.0/24"
+              />
+              <p className="text-[11px] text-ink-muted mt-1">
+                Định dạng <code className="font-mono">IP/Prefix</code> (VD: <code className="font-mono">10.30.11.0/24</code> quét từ .1 đến .254).
+              </p>
             </div>
             <div>
               <label className="label-field">VLAN</label>
-              <input value={netForm.vlan} onChange={(e) => setNetForm({ ...netForm, vlan: e.target.value })} className="input-field" placeholder="Nhập tên VLAN" />
+              <input value={netForm.vlan} onChange={(e) => setNetForm({ ...netForm, vlan: e.target.value })} className="input-field" placeholder="VD: VLAN 11" />
             </div>
           </div>
           <div>
             <label className="label-field">Mô tả</label>
-            <input value={netForm.description} onChange={(e) => setNetForm({ ...netForm, description: e.target.value })} className="input-field" />
+            <input value={netForm.description} onChange={(e) => setNetForm({ ...netForm, description: e.target.value })} className="input-field" placeholder="Ghi chú phạm vi phòng ban / khu vực" />
           </div>
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2 pt-2 border-t border-line">
             <button type="button" onClick={() => setNetModalOpen(false)} className="btn-secondary">Hủy</button>
-            <button type="submit" className="btn-primary">Lưu dải mạng</button>
+            <button type="submit" className="btn-primary">{editingNetwork ? 'Lưu thay đổi' : 'Lưu dải mạng'}</button>
           </div>
         </form>
       </Modal>
