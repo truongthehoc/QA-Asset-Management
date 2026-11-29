@@ -39,17 +39,23 @@ export const LocationsPage: React.FC = () => {
     load();
   };
 
+  const isLocationLinked = (l: any) => (l._count?.departments ?? 0) > 0 || (l._count?.assets ?? 0) > 0;
+
   const handleDelete = async (l: any) => {
     const ok = await confirm({
-      title: 'Ẩn vị trí',
-      message: `Xác nhận ẩn vị trí "${l.name}" khỏi danh mục?`,
-      confirmLabel: 'Xác nhận ẩn',
+      title: 'Xóa vị trí',
+      message: `Xác nhận xóa vị trí "${l.name}" khỏi danh mục?`,
+      confirmLabel: 'Xác nhận xóa',
       tone: 'danger',
     });
     if (!ok) return;
-    await api.delete(`/admin/locations/${l.id}`);
-    setNotice({ type: 'err', text: `Đã ẩn vị trí "${l.name}".` });
-    load();
+    try {
+      await api.delete(`/admin/locations/${l.id}`);
+      setNotice({ type: 'err', text: `Đã xóa vị trí "${l.name}".` });
+      load();
+    } catch (err: any) {
+      setNotice({ type: 'err', text: err.response?.data?.message || 'Không thể xóa vị trí này.' });
+    }
   };
 
   const filtered = items.filter(
@@ -105,7 +111,14 @@ export const LocationsPage: React.FC = () => {
                 </div>
               </div>
               {can('admin.catalogs') && (
-                <button onClick={() => handleDelete(l)} className="btn-secondary text-red-600 px-2 py-1 text-xs shrink-0">
+                <button
+                  onClick={() => !isLocationLinked(l) && handleDelete(l)}
+                  disabled={isLocationLinked(l)}
+                  className={`btn-secondary px-2 py-1 text-xs shrink-0 ${
+                    isLocationLinked(l) ? 'text-slate-400 opacity-50 cursor-not-allowed' : 'text-red-600'
+                  }`}
+                  title={isLocationLinked(l) ? 'Không thể xóa vì vị trí đang liên kết phòng ban/tài sản' : 'Xóa vị trí'}
+                >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               )}
@@ -136,7 +149,18 @@ export const LocationsPage: React.FC = () => {
                   </td>
                   {can('admin.catalogs') && (
                     <td className="td-cell text-right">
-                      <button onClick={() => handleDelete(l)} className="btn-secondary text-red-600 px-2 py-1 text-xs">
+                      <button
+                        onClick={() => !isLocationLinked(l) && handleDelete(l)}
+                        disabled={isLocationLinked(l)}
+                        className={`btn-secondary px-2 py-1 text-xs ${
+                          isLocationLinked(l) ? 'text-slate-400 opacity-50 cursor-not-allowed' : 'text-red-600 hover:bg-red-50'
+                        }`}
+                        title={
+                          isLocationLinked(l)
+                            ? `Không thể xóa vì đang liên kết với ${l._count?.departments ?? 0} phòng ban và ${l._count?.assets ?? 0} tài sản`
+                            : 'Xóa vị trí'
+                        }
+                      >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </td>

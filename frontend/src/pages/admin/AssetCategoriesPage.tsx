@@ -53,7 +53,10 @@ export const AssetCategoriesPage: React.FC = () => {
     setSaving(true);
     try {
       if (editing) {
-        await api.patch(`/admin/asset-categories/${editing.id}`, form);
+        await api.patch(`/admin/asset-categories/${editing.id}`, {
+          name: form.name,
+          description: form.description,
+        });
         setFeedback({ type: 'ok', text: `Đã cập nhật nhóm tài sản "${form.name.trim()}".` });
       } else {
         await api.post('/admin/asset-categories', form);
@@ -176,13 +179,27 @@ export const AssetCategoriesPage: React.FC = () => {
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            onClick={() => handleDelete(c)}
-                            className="btn-secondary text-red-600 hover:bg-red-50 px-2 py-1 text-xs"
-                            title="Xóa nhóm tài sản"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {(() => {
+                            const isLinked = (c._count?.types ?? 0) > 0 || (c._count?.assets ?? 0) > 0;
+                            return (
+                              <button
+                                onClick={() => !isLinked && handleDelete(c)}
+                                disabled={isLinked}
+                                className={`btn-secondary px-2 py-1 text-xs ${
+                                  isLinked
+                                    ? 'text-slate-400 opacity-50 cursor-not-allowed'
+                                    : 'text-red-600 hover:bg-red-50'
+                                }`}
+                                title={
+                                  isLinked
+                                    ? `Không thể xóa vì đang liên kết với ${c._count?.types ?? 0} loại tài sản và ${c._count?.assets ?? 0} tài sản`
+                                    : 'Xóa nhóm tài sản'
+                                }
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            );
+                          })()}
                         </div>
                       </td>
                     )}
@@ -213,11 +230,15 @@ export const AssetCategoriesPage: React.FC = () => {
             </label>
             <input
               required
+              disabled={Boolean(editing)}
               value={form.code}
               onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
-              className="input-field font-mono"
+              className={`input-field font-mono ${editing ? 'bg-slate-100 text-ink-muted cursor-not-allowed' : ''}`}
               placeholder="Nhập mã nhóm tài sản"
             />
+            {editing && (
+              <p className="text-[11px] text-ink-muted mt-1">Không được phép thay đổi mã sau khi đã tạo.</p>
+            )}
           </div>
           <div>
             <label className="label-field">

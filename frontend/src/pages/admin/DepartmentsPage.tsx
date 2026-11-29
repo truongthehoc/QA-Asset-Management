@@ -56,30 +56,55 @@ export const DepartmentsPage: React.FC = () => {
       ...form,
       locationId: form.locationId || null,
     };
-    if (editing) {
-      await api.patch(`/admin/departments/${editing.id}`, payload);
-      setNotice({ type: 'ok', text: `Đã cập nhật phòng ban "${form.name.trim()}".` });
-    } else {
-      await api.post('/admin/departments', payload);
-      setNotice({ type: 'ok', text: `Đã thêm phòng ban "${form.name.trim()}".` });
+    try {
+      if (editing) {
+        const { code: _omitCode, ...updatePayload } = payload;
+        await api.patch(`/admin/departments/${editing.id}`, updatePayload);
+        setNotice({ type: 'ok', text: `Đã cập nhật phòng ban "${form.name.trim()}".` });
+      } else {
+        await api.post('/admin/departments', payload);
+        setNotice({ type: 'ok', text: `Đã thêm phòng ban "${form.name.trim()}".` });
+      }
+      setForm({ code: '', name: '', locationId: '', description: '' });
+      setEditing(null);
+      setOpen(false);
+      load();
+    } catch (err: any) {
+      setNotice({ type: 'err', text: err.response?.data?.message || 'Không thể lưu phòng ban.' });
     }
-    setForm({ code: '', name: '', locationId: '', description: '' });
-    setEditing(null);
-    setOpen(false);
-    load();
+  };
+
+  const isDeptLinked = (d: any) => {
+    const c = d._count || {};
+    return (
+      (c.users ?? 0) +
+        (c.employees ?? 0) +
+        (c.usingAssets ?? 0) +
+        (c.managedAssets ?? 0) +
+        (c.assignmentsFrom ?? 0) +
+        (c.transfersFrom ?? 0) +
+        (c.transfersTo ?? 0) +
+        (c.inventorySessions ?? 0) +
+        (c.userRoles ?? 0) >
+      0
+    );
   };
 
   const handleDelete = async (d: any) => {
     const ok = await confirm({
-      title: 'Ẩn phòng ban',
-      message: `Xác nhận ẩn phòng ban "${d.name}" khỏi danh mục sử dụng?`,
-      confirmLabel: 'Xác nhận ẩn',
+      title: 'Xóa phòng ban',
+      message: `Xác nhận xóa phòng ban "${d.name}" khỏi danh mục sử dụng?`,
+      confirmLabel: 'Xác nhận xóa',
       tone: 'danger',
     });
     if (!ok) return;
-    await api.delete(`/admin/departments/${d.id}`);
-    setNotice({ type: 'err', text: `Đã ẩn phòng ban "${d.name}".` });
-    load();
+    try {
+      await api.delete(`/admin/departments/${d.id}`);
+      setNotice({ type: 'err', text: `Đã xóa phòng ban "${d.name}".` });
+      load();
+    } catch (err: any) {
+      setNotice({ type: 'err', text: err.response?.data?.message || 'Không thể xóa phòng ban này.' });
+    }
   };
 
   const filtered = items.filter(
@@ -156,7 +181,14 @@ export const DepartmentsPage: React.FC = () => {
                     <button onClick={() => openEdit(d)} className="btn-secondary px-2 py-1 text-xs">
                       <Pencil className="w-3.5 h-3.5" /> Sửa
                     </button>
-                    <button onClick={() => handleDelete(d)} className="btn-secondary text-red-600 px-2 py-1 text-xs">
+                    <button
+                      onClick={() => !isDeptLinked(d) && handleDelete(d)}
+                      disabled={isDeptLinked(d)}
+                      className={`btn-secondary px-2 py-1 text-xs ${
+                        isDeptLinked(d) ? 'text-slate-400 opacity-50 cursor-not-allowed' : 'text-red-600'
+                      }`}
+                      title={isDeptLinked(d) ? 'Không thể xóa vì phòng ban đang được sử dụng/liên kết' : 'Xóa phòng ban'}
+                    >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -213,7 +245,14 @@ export const DepartmentsPage: React.FC = () => {
                           <button onClick={() => openEdit(d)} className="btn-secondary px-2 py-1 text-xs" title="Sửa phòng ban">
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
-                          <button onClick={() => handleDelete(d)} className="btn-secondary text-red-600 px-2 py-1 text-xs" title="Ẩn phòng ban">
+                          <button
+                            onClick={() => !isDeptLinked(d) && handleDelete(d)}
+                            disabled={isDeptLinked(d)}
+                            className={`btn-secondary px-2 py-1 text-xs ${
+                              isDeptLinked(d) ? 'text-slate-400 opacity-50 cursor-not-allowed' : 'text-red-600 hover:bg-red-50'
+                            }`}
+                            title={isDeptLinked(d) ? 'Không thể xóa vì phòng ban đang được sử dụng/liên kết' : 'Xóa phòng ban'}
+                          >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
@@ -231,7 +270,17 @@ export const DepartmentsPage: React.FC = () => {
         <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
             <label className="label-field">Mã phòng ban <span className="text-red-500">*</span></label>
-            <input required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} className="input-field font-mono" placeholder="Nhập mã phòng ban" />
+            <input
+              required
+              disabled={Boolean(editing)}
+              value={form.code}
+              onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
+              className={`input-field font-mono ${editing ? 'bg-slate-100 text-ink-muted cursor-not-allowed' : ''}`}
+              placeholder="Nhập mã phòng ban"
+            />
+            {editing && (
+              <p className="text-[11px] text-ink-muted mt-1">Không được phép thay đổi mã sau khi tạo.</p>
+            )}
           </div>
           <div>
             <label className="label-field">Tên phòng ban <span className="text-red-500">*</span></label>

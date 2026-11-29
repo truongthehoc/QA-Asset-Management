@@ -146,11 +146,27 @@ export class CatalogsService {
         where: { isActive: true },
         include: {
           location: true,
-          _count: { select: { users: true, employees: true, usingAssets: true } },
+          _count: {
+            select: {
+              users: true,
+              employees: true,
+              usingAssets: true,
+              managedAssets: true,
+              assignmentsFrom: true,
+              transfersFrom: true,
+              transfersTo: true,
+              inventorySessions: true,
+              userRoles: true,
+            },
+          },
         },
         orderBy: { name: 'asc' },
       }),
-      this.prisma.location.findMany({ where: { isActive: true }, orderBy: { name: 'asc' } }),
+      this.prisma.location.findMany({
+        where: { isActive: true },
+        include: { _count: { select: { departments: true, assets: true } } },
+        orderBy: { name: 'asc' },
+      }),
       this.prisma.assetCategory.findMany({
         where: { isActive: true },
         include: { _count: { select: { types: true, assets: true } } },
@@ -299,20 +315,17 @@ export class CatalogsService {
     const existing = await this.prisma.employee.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Không tìm thấy nhân viên.');
 
-    const code = data.code !== undefined ? String(data.code).trim().toUpperCase() : existing.code;
-    const fullName = data.fullName !== undefined ? String(data.fullName).trim() : existing.fullName;
-    if (!code || !fullName) {
-      throw new BadRequestException('Mã nhân viên và họ tên không được để trống.');
+    if (data.code !== undefined && String(data.code).trim().toUpperCase() !== existing.code) {
+      throw new BadRequestException('Không được phép thay đổi mã nhân viên sau khi tạo.');
     }
-    if (code !== existing.code) {
-      const dup = await this.prisma.employee.findUnique({ where: { code } });
-      if (dup) throw new ConflictException(`Mã nhân viên "${code}" đã tồn tại.`);
+    const fullName = data.fullName !== undefined ? String(data.fullName).trim() : existing.fullName;
+    if (!fullName) {
+      throw new BadRequestException('Họ tên nhân viên không được để trống.');
     }
 
     const updated = await this.prisma.employee.update({
       where: { id },
       data: {
-        code,
         fullName,
         email: data.email !== undefined ? data.email?.trim() || null : existing.email,
         phone: data.phone !== undefined ? data.phone?.trim() || null : existing.phone,
@@ -358,9 +371,10 @@ export class CatalogsService {
       include: { _count: { select: { assets: true, users: true } } },
     });
     if (!existing) throw new NotFoundException('Không tìm thấy nhân viên.');
-    if (existing._count.assets > 0 || existing._count.users > 0) {
+    const licenseAllocCount = await this.prisma.softwareLicenseAllocation.count({ where: { employeeId: id } });
+    if (existing._count.assets > 0 || existing._count.users > 0 || licenseAllocCount > 0) {
       throw new BadRequestException(
-        `Không thể xóa nhân viên "${existing.fullName}" vì đang liên kết với ${existing._count.assets} tài sản và ${existing._count.users} tài khoản người dùng. Hãy gạt sang trạng thái Ngưng hoạt động.`,
+        `Không thể xóa nhân viên "${existing.fullName}" vì đang liên kết với ${existing._count.assets} tài sản, ${existing._count.users} tài khoản và ${licenseAllocCount} lượt cấp phát bản quyền. Hãy gạt sang trạng thái Ngưng hoạt động.`,
       );
     }
     await this.prisma.employee.delete({ where: { id } });
@@ -426,36 +440,27 @@ export class CatalogsService {
     const existing = await this.prisma.assetStatusCatalog.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Không tìm thấy trạng thái tài sản.');
 
-    const code = data.code !== undefined ? String(data.code).trim().toUpperCase().replace(/\s+/g, '_') : existing.code;
-    const name = data.name !== undefined ? String(data.name).trim() : existing.name;
-    if (!code || !name) {
-      throw new BadRequestException('Mã và tên trạng thái tài sản không được để trống.');
+    if (
+      data.code !== undefined &&
+      String(data.code).trim().toUpperCase().replace(/\s+/g, '_') !== existing.code
+    ) {
+      throw new BadRequestException('Không được phép thay đổi mã trạng thái sau khi tạo.');
     }
-    if (code !== existing.code) {
-      const dup = await this.prisma.assetStatusCatalog.findUnique({ where: { code } });
-      if (dup) throw new ConflictException(`Mã trạng thái "${code}" đã tồn tại.`);
+    const name = data.name !== undefined ? String(data.name).trim() : existing.name;
+    if (!name) {
+      throw new BadRequestException('Tên trạng thái tài sản không được để trống.');
     }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const rec = await tx.assetStatusCatalog.update({
-        where: { id },
-        data: {
-          code,
-          name,
-          bgColor: data.bgColor !== undefined ? String(data.bgColor).trim() : existing.bgColor,
-          textColor: data.textColor !== undefined ? String(data.textColor).trim() : existing.textColor,
-          description: data.description !== undefined ? data.description?.trim() || null : existing.description,
-          isActive: data.isActive !== undefined ? Boolean(data.isActive) : existing.isActive,
-          sortOrder: data.sortOrder !== undefined ? Number(data.sortOrder) : existing.sortOrder,
-        },
-      });
-      if (code !== existing.code) {
-        await tx.asset.updateMany({
-          where: { status: existing.code },
-          data: { status: code },
-        });
-      }
-      return rec;
+    const updated = await this.prisma.assetStatusCatalog.update({
+      where: { id },
+      data: {
+        name,
+        bgColor: data.bgColor !== undefined ? String(data.bgColor).trim() : existing.bgColor,
+        textColor: data.textColor !== undefined ? String(data.textColor).trim() : existing.textColor,
+        description: data.description !== undefined ? data.description?.trim() || null : existing.description,
+        isActive: data.isActive !== undefined ? Boolean(data.isActive) : existing.isActive,
+        sortOrder: data.sortOrder !== undefined ? Number(data.sortOrder) : existing.sortOrder,
+      },
     });
 
     await this.auditService.log({
@@ -524,13 +529,14 @@ export class CatalogsService {
   async updateDepartment(id: string, data: any) {
     const existing = await this.prisma.department.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Không tìm thấy phòng ban.');
-    const code = (data.code ?? existing.code).trim().toUpperCase();
+    if (data.code !== undefined && String(data.code).trim().toUpperCase() !== existing.code) {
+      throw new BadRequestException('Không được phép thay đổi mã phòng ban sau khi tạo.');
+    }
     const name = (data.name ?? existing.name).trim();
-    if (!code || !name) throw new BadRequestException('Mã và tên phòng ban không được để trống.');
+    if (!name) throw new BadRequestException('Tên phòng ban không được để trống.');
     return this.prisma.department.update({
       where: { id },
       data: {
-        code,
         name,
         description: data.description !== undefined ? data.description?.trim() || null : existing.description,
         locationId: data.locationId !== undefined ? (data.locationId || null) : existing.locationId,
@@ -538,7 +544,42 @@ export class CatalogsService {
       include: { location: true },
     });
   }
-  deleteDepartment(id: string) {
+  async deleteDepartment(id: string) {
+    const existing = await this.prisma.department.findUnique({
+      where: { id },
+      include: {
+        _count: {
+          select: {
+            users: true,
+            employees: true,
+            managedAssets: true,
+            usingAssets: true,
+            assignmentsFrom: true,
+            transfersFrom: true,
+            transfersTo: true,
+            inventorySessions: true,
+            userRoles: true,
+          },
+        },
+      },
+    });
+    if (!existing) throw new NotFoundException('Không tìm thấy phòng ban.');
+    const c = existing._count;
+    const totalLinks =
+      c.users +
+      c.employees +
+      c.managedAssets +
+      c.usingAssets +
+      c.assignmentsFrom +
+      c.transfersFrom +
+      c.transfersTo +
+      c.inventorySessions +
+      c.userRoles;
+    if (totalLinks > 0) {
+      throw new BadRequestException(
+        `Không thể xóa phòng ban "${existing.name}" vì đang được sử dụng / liên kết (${c.employees} nhân viên, ${c.usingAssets + c.managedAssets} tài sản, ${c.users} tài khoản).`,
+      );
+    }
     return this.prisma.department.update({ where: { id }, data: { isActive: false } });
   }
 
@@ -546,7 +587,19 @@ export class CatalogsService {
   createLocation(data: any) {
     return this.prisma.location.create({ data: { code: data.code.trim(), name: data.name.trim(), building: data.building || null, floor: data.floor || null, room: data.room || null } });
   }
-  deleteLocation(id: string) {
+  async deleteLocation(id: string) {
+    const existing = await this.prisma.location.findUnique({
+      where: { id },
+      include: {
+        _count: { select: { departments: true, assets: true } },
+      },
+    });
+    if (!existing) throw new NotFoundException('Không tìm thấy vị trí.');
+    if (existing._count.departments > 0 || existing._count.assets > 0) {
+      throw new BadRequestException(
+        `Không thể xóa vị trí "${existing.name}" vì đang liên kết với ${existing._count.departments} phòng ban và ${existing._count.assets} tài sản.`,
+      );
+    }
     return this.prisma.location.update({ where: { id }, data: { isActive: false } });
   }
 
@@ -593,18 +646,16 @@ export class CatalogsService {
   async updateAssetCategory(id: string, data: any, actor: AuthUser) {
     const existing = await this.prisma.assetCategory.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Không tìm thấy nhóm tài sản.');
-    const code = (data.code ?? existing.code).trim().toUpperCase();
-    const name = (data.name ?? existing.name).trim();
-    if (!code || !name) {
-      throw new BadRequestException('Mã và tên nhóm tài sản không được để trống.');
+    if (data.code !== undefined && String(data.code).trim().toUpperCase() !== existing.code) {
+      throw new BadRequestException('Không được phép thay đổi mã nhóm tài sản sau khi tạo.');
     }
-    if (code !== existing.code) {
-      const dup = await this.prisma.assetCategory.findUnique({ where: { code } });
-      if (dup) throw new ConflictException(`Mã nhóm tài sản "${code}" đã tồn tại.`);
+    const name = (data.name ?? existing.name).trim();
+    if (!name) {
+      throw new BadRequestException('Tên nhóm tài sản không được để trống.');
     }
     const updated = await this.prisma.assetCategory.update({
       where: { id },
-      data: { code, name, description: data.description !== undefined ? data.description?.trim() || null : existing.description },
+      data: { name, description: data.description !== undefined ? data.description?.trim() || null : existing.description },
     });
     await this.auditService.log({
       userId: actor.id,
@@ -678,17 +729,14 @@ export class CatalogsService {
   async updateAssetType(id: string, data: any) {
     const existing = await this.prisma.assetType.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Không tìm thấy loại tài sản.');
-    const code = data.code !== undefined ? String(data.code).trim().toUpperCase() : existing.code;
-    const name = data.name !== undefined ? String(data.name).trim() : existing.name;
-    if (!code || !name) throw new BadRequestException('Mã và tên loại tài sản không được để trống.');
-    if (code !== existing.code) {
-      const dup = await this.prisma.assetType.findUnique({ where: { code } });
-      if (dup) throw new ConflictException(`Mã loại tài sản "${code}" đã tồn tại.`);
+    if (data.code !== undefined && String(data.code).trim().toUpperCase() !== existing.code) {
+      throw new BadRequestException('Không được phép thay đổi mã loại tài sản sau khi tạo.');
     }
+    const name = data.name !== undefined ? String(data.name).trim() : existing.name;
+    if (!name) throw new BadRequestException('Tên loại tài sản không được để trống.');
     return this.prisma.assetType.update({
       where: { id },
       data: {
-        code,
         name,
         categoryId: data.categoryId || existing.categoryId,
         supportsAgent: data.supportsAgent !== undefined ? Boolean(data.supportsAgent) : existing.supportsAgent,

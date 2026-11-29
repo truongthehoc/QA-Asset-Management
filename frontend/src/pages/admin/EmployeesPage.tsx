@@ -103,7 +103,8 @@ export const EmployeesPage: React.FC = () => {
     setSaving(true);
     try {
       if (editing) {
-        await api.patch(`/admin/employees/${editing.id}`, form);
+        const { code: _omitCode, ...updatePayload } = form;
+        await api.patch(`/admin/employees/${editing.id}`, updatePayload);
         setFeedback({ type: 'ok', text: `Đã cập nhật nhân viên "${form.fullName.trim()}".` });
       } else {
         await api.post('/admin/employees', form);
@@ -249,9 +250,21 @@ export const EmployeesPage: React.FC = () => {
                       <button onClick={() => openEdit(emp)} className="btn-secondary px-2 py-1 text-xs">
                         <Pencil className="w-3.5 h-3.5" /> Sửa
                       </button>
-                      <button onClick={() => handleDelete(emp)} className="btn-secondary text-red-600 px-2 py-1 text-xs">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {(() => {
+                        const isLinked = (emp._count?.assets ?? 0) > 0 || (emp._count?.users ?? 0) > 0;
+                        return (
+                          <button
+                            onClick={() => !isLinked && handleDelete(emp)}
+                            disabled={isLinked}
+                            className={`btn-secondary px-2 py-1 text-xs ${
+                              isLinked ? 'text-slate-400 opacity-50 cursor-not-allowed' : 'text-red-600'
+                            }`}
+                            title={isLinked ? 'Không thể xóa vì nhân viên đang liên kết tài sản/tài khoản' : 'Xóa nhân viên'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
@@ -342,13 +355,25 @@ export const EmployeesPage: React.FC = () => {
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            onClick={() => handleDelete(emp)}
-                            className="btn-secondary text-red-600 hover:bg-red-50 px-2 py-1 text-xs"
-                            title="Xóa nhân viên"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {(() => {
+                            const isLinked = (emp._count?.assets ?? 0) > 0 || (emp._count?.users ?? 0) > 0;
+                            return (
+                              <button
+                                onClick={() => !isLinked && handleDelete(emp)}
+                                disabled={isLinked}
+                                className={`btn-secondary px-2 py-1 text-xs ${
+                                  isLinked ? 'text-slate-400 opacity-50 cursor-not-allowed' : 'text-red-600 hover:bg-red-50'
+                                }`}
+                                title={
+                                  isLinked
+                                    ? `Không thể xóa vì đang liên kết với ${emp._count?.assets ?? 0} tài sản và ${emp._count?.users ?? 0} tài khoản`
+                                    : 'Xóa nhân viên'
+                                }
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            );
+                          })()}
                         </div>
                       </td>
                     )}
@@ -381,11 +406,15 @@ export const EmployeesPage: React.FC = () => {
               </label>
               <input
                 required
+                disabled={Boolean(editing)}
                 value={form.code}
                 onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
-                className="input-field font-mono"
+                className={`input-field font-mono ${editing ? 'bg-slate-100 text-ink-muted cursor-not-allowed' : ''}`}
                 placeholder="Nhập mã nhân viên"
               />
+              {editing && (
+                <p className="text-[11px] text-ink-muted mt-1">Không thể thay đổi mã sau khi tạo.</p>
+              )}
             </div>
             <div>
               <label className="label-field">

@@ -87,7 +87,8 @@ export const AssetStatusesPage: React.FC = () => {
     setSaving(true);
     try {
       if (editing) {
-        await api.patch(`/admin/asset-statuses/${editing.id}`, form);
+        const { code: _omitCode, ...updatePayload } = form;
+        await api.patch(`/admin/asset-statuses/${editing.id}`, updatePayload);
         setFeedback({ type: 'ok', text: `Đã cập nhật trạng thái tài sản "${form.name.trim()}".` });
       } else {
         await api.post('/admin/asset-statuses', form);
@@ -288,13 +289,27 @@ export const AssetStatusesPage: React.FC = () => {
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            onClick={() => handleDelete(s)}
-                            className="btn-secondary text-red-600 hover:bg-red-50 px-2 py-1 text-xs"
-                            title="Xóa trạng thái"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {(() => {
+                            const isUsed = (s.assetCount ?? 0) > 0;
+                            return (
+                              <button
+                                onClick={() => !isUsed && handleDelete(s)}
+                                disabled={isUsed}
+                                className={`btn-secondary px-2 py-1 text-xs ${
+                                  isUsed
+                                    ? 'text-slate-400 opacity-50 cursor-not-allowed'
+                                    : 'text-red-600 hover:bg-red-50'
+                                }`}
+                                title={
+                                  isUsed
+                                    ? `Không thể xóa vì đang có ${s.assetCount} tài sản sử dụng`
+                                    : 'Xóa trạng thái'
+                                }
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            );
+                          })()}
                         </div>
                       </td>
                     )}
@@ -327,11 +342,15 @@ export const AssetStatusesPage: React.FC = () => {
               </label>
               <input
                 required
+                disabled={Boolean(editing)}
                 value={form.code}
                 onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase().replace(/\s+/g, '_') })}
-                className="input-field font-mono"
+                className={`input-field font-mono ${editing ? 'bg-slate-100 text-ink-muted cursor-not-allowed' : ''}`}
                 placeholder="Nhập mã trạng thái"
               />
+              {editing && (
+                <p className="text-[11px] text-ink-muted mt-1">Không thể thay đổi mã sau khi tạo.</p>
+              )}
             </div>
             <div>
               <label className="label-field">

@@ -90,7 +90,8 @@ export const AssetTypesPage: React.FC = () => {
         sortOrder: Number(form.sortOrder) || 0,
       };
       if (editing) {
-        await api.patch(`/admin/asset-types/${editing.id}`, payload);
+        const { code: _omitCode, ...updatePayload } = payload;
+        await api.patch(`/admin/asset-types/${editing.id}`, updatePayload);
         setNotice({ type: 'ok', text: `Đã cập nhật loại tài sản "${form.name.trim()}".` });
       } else {
         await api.post('/admin/asset-types', payload);
@@ -306,7 +307,17 @@ export const AssetTypesPage: React.FC = () => {
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label className="label-field">Mã loại (Prefix) <span className="text-red-500">*</span></label>
-              <input required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} className="input-field font-mono" placeholder="Nhập mã loại" />
+              <input
+                required
+                disabled={Boolean(editing)}
+                value={form.code}
+                onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
+                className={`input-field font-mono ${editing ? 'bg-slate-100 text-ink-muted cursor-not-allowed' : ''}`}
+                placeholder="Nhập mã loại"
+              />
+              {editing && (
+                <p className="text-[11px] text-ink-muted mt-1">Không thể thay đổi mã sau khi tạo.</p>
+              )}
             </div>
             <div>
               <label className="label-field">Thứ tự hiển thị</label>
