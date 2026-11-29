@@ -1,7 +1,9 @@
 import { Injectable, BadRequestException, NotFoundException, ConflictException } from '@nestjs/common';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import * as dns from 'dns/promises';
+import * as net from 'net';
+import * as os from 'os';
 import { PrismaService } from '../prisma/prisma.service';
 import { AssetsService } from '../assets/assets.service';
 import { AuditService } from '../audit/audit.service';
@@ -9,23 +11,188 @@ import { buildCanonicalSnapshot } from '../agents/agents.service';
 import { AuthUser } from '../auth/guards';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 const OUI_MAP: Record<string, string> = {
   'D4:BE:D9': 'Dell Inc.',
   'B0:7B:25': 'Dell Inc.',
   'EC:2A:72': 'Dell Inc.',
+  '18:03:73': 'Dell Inc.',
+  'F8:B1:56': 'Dell Inc.',
   'A4:FC:77': 'Lenovo',
   '54:E1:AD': 'Lenovo',
+  '98:FA:9B': 'Lenovo',
+  '48:2A:E3': 'Lenovo',
   'C8:5A:CF': 'HP Inc.',
+  '3C:D9:2B': 'HP Inc.',
+  '10:60:4B': 'HP Inc.',
   '00:1A:2B': 'ASUSTek Computer Inc.',
+  '2C:FD:A1': 'ASUSTek Computer Inc.',
+  '04:D4:C4': 'ASUSTek Computer Inc.',
+  '74:D4:35': 'GIGABYTE',
+  '18:C0:4D': 'GIGABYTE',
+  'D8:43:AE': 'Micro-Star INTL (MSI)',
+  '4C:CC:6A': 'Micro-Star INTL (MSI)',
   '00:50:56': 'VMware, Inc.',
+  '00:0C:29': 'VMware, Inc.',
   '00:15:5D': 'Microsoft Hyper-V',
+  '00:1B:21': 'Intel Corporate',
+  '3C:F0:11': 'Intel Corporate',
+  'A0:36:9F': 'Intel Corporate',
+  '00:E0:4C': 'Realtek Semiconductor',
+  '52:54:00': 'QEMU / KVM Virtual NIC',
+  'B8:27:EB': 'Raspberry Pi Foundation',
+  'DC:A6:32': 'Raspberry Pi Foundation',
+  'AC:DE:48': 'Apple, Inc.',
+  'F0:18:98': 'Apple, Inc.',
+  '00:1E:C9': 'Cisco Systems',
+  '00:26:0B': 'Cisco Systems',
+  'FC:EC:DA': 'Ubiquiti Inc.',
+  '78:8A:20': 'Ubiquiti Inc.',
+  '50:C7:BF': 'TP-Link',
+  'C0:25:E9': 'TP-Link',
+  '00:1E:8F': 'Canon Inc.',
+  '00:1B:A9': 'Brother Industries',
+  '00:26:AB': 'Seiko Epson',
+  'C0:56:E3': 'Hikvision',
 };
 
 function lookupOui(mac?: string | null): string | null {
   if (!mac) return null;
   const prefix = mac.toUpperCase().replace(/-/g, ':').slice(0, 8);
   return OUI_MAP[prefix] || null;
+}
+
+function ipToInt(ip: string): number {
+  const parts = ip.split('.').map(Number);
+  return (((parts[0] << 24) >>> 0) + ((parts[1] << 16) >>> 0) + ((parts[2] << 8) >>> 0) + (parts[3] >>> 0)) >>> 0;
+}
+
+function intToIp(num: number): string {
+  return [(num >>> 24) & 255, (num >>> 16) & 255, (num >>> 8) & 255, num & 255].join('.');
+}
+
+function expandCidrHosts(cidr: string, maxHosts = 1024): { hosts: string[]; networkInt: number; maskInt: number } {
+  const [ipPart, prefixStr] = cidr.split('/');
+  const prefix = Math.min(32, Math.max(8, Number(prefixStr) || 24));
+  const maskInt = prefix === 0 ? 0 : ((0xffffffff << (32 - prefix)) >>> 0);
+  const ipInt = ipToInt(ipPart);
+  const networkInt = (ipInt & maskInt) >>> 0;
+  const broadcastInt = (networkInt | (~maskInt >>> 0)) >>> 0;
+
+  if (prefix === 32) {
+    return { hosts: [intToIp(ipInt)], networkInt, maskInt };
+  }
+  const firstHost = (networkInt + 1) >>> 0;
+  const lastHost = (broadcastInt - 1) >>> 0;
+  const total = Math.max(0, lastHost - firstHost + 1);
+  if (total > maxHosts) {
+    throw new BadRequestException(
+      `Dải mạng ${cidr} có ${total} địa chỉ IP (vượt giới hạn ${maxHosts} host/lần quét). Vui lòng chia nhỏ thành các dải /24 hoặc /22.`,
+    );
+  }
+  const hosts: string[] = [];
+  for (let cur = firstHost; cur <= lastHost; cur++) {
+    hosts.push(intToIp(cur));
+  }
+  return { hosts, networkInt, maskInt };
+}
+
+function isIpInCidr(ip: string, networkInt: number, maskInt: number): boolean {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return false;
+  return ((ipToInt(ip) & maskInt) >>> 0) === networkInt;
+}
+
+function probeTcpPort(ip: string, port: number, timeoutMs = 350): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+    socket.connect(port, ip);
+  });
+}
+
+async function pingHost(ip: string, timeoutMs = 450): Promise<boolean> {
+  const isWin = os.platform() === 'win32';
+  const args = isWin ? ['-n', '1', '-w', String(timeoutMs), ip] : ['-c', '1', '-W', '1', ip];
+  try {
+    const { stdout } = await execFileAsync('ping', args, { timeout: timeoutMs + 1000 });
+    return /TTL=|ttl=|bytes from/i.test(stdout);
+  } catch {
+    return false;
+  }
+}
+
+async function readArpTable(): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const parseLines = (text: string) => {
+    for (const line of text.split(/\r?\n/)) {
+      // Windows `arp -a`:  10.30.11.10   aa-bb-cc-dd-ee-ff   dynamic
+      let m = line.match(/(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5})\s+/);
+      if (m) {
+        const mac = m[2].replace(/-/g, ':').toUpperCase();
+        if (mac !== 'FF:FF:FF:FF:FF:FF' && mac !== '00:00:00:00:00:00') map.set(m[1], mac);
+        continue;
+      }
+      // Linux/macOS `arp -an`: ? (10.30.11.10) at aa:bb:cc:dd:ee:ff [ether] on eth0
+      m = line.match(/\((\d+\.\d+\.\d+\.\d+)\)\s+at\s+([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})/i);
+      if (m) {
+        const mac = m[2]
+          .split(':')
+          .map((x) => x.padStart(2, '0'))
+          .join(':')
+          .toUpperCase();
+        if (mac !== 'FF:FF:FF:FF:FF:FF' && mac !== '00:00:00:00:00:00') map.set(m[1], mac);
+        continue;
+      }
+      // Linux `ip neigh`: 10.30.11.10 dev eth0 lladdr aa:bb:cc:dd:ee:ff REACHABLE
+      m = line.match(/^(\d+\.\d+\.\d+\.\d+)\s+.*lladdr\s+([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})/i);
+      if (m) {
+        const mac = m[2].toUpperCase();
+        if (mac !== 'FF:FF:FF:FF:FF:FF' && mac !== '00:00:00:00:00:00') map.set(m[1], mac);
+      }
+    }
+  };
+
+  const { stdout: arpOut } = await execAsync('arp -a', { timeout: 5000 }).catch(() => ({ stdout: '' }));
+  parseLines(arpOut);
+  if (os.platform() !== 'win32') {
+    const { stdout: neighOut } = await execAsync('ip neigh show', { timeout: 5000 }).catch(() => ({ stdout: '' }));
+    parseLines(neighOut);
+  }
+  return map;
+}
+
+async function resolveHostnameWithTimeout(ip: string, timeoutMs = 800): Promise<string | undefined> {
+  try {
+    const names = await Promise.race([
+      dns.reverse(ip),
+      new Promise<string[]>((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
+    ]);
+    return names?.[0];
+  } catch {
+    return undefined;
+  }
+}
+
+async function runWithConcurrency<T>(items: T[], limit: number, worker: (item: T) => Promise<void>) {
+  let idx = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (idx < items.length) {
+      const cur = items[idx++];
+      await worker(cur);
+    }
+  });
+  await Promise.all(runners);
 }
 
 @Injectable()
@@ -130,6 +297,8 @@ export class DiscoveryService {
     const network = await this.prisma.scanNetwork.findUnique({ where: { id: networkId } });
     if (!network) throw new NotFoundException('Không tìm thấy dải mạng.');
 
+    const { hosts: candidateIps, networkInt, maskInt } = expandCidrHosts(network.cidr, 1024);
+
     const scan = await this.prisma.deviceScan.create({
       data: {
         networkId: network.id,
@@ -139,43 +308,59 @@ export class DiscoveryService {
       },
     });
 
-    const discoveredHosts: Array<{ ip: string; mac?: string; hostname?: string; vendor?: string }> = [];
-    const basePrefix = network.cidr.split('/')[0].split('.').slice(0, 3).join('.');
+    const discoveredHosts: Array<{ ip: string; mac?: string; hostname?: string; vendor?: string; openPorts?: string }> = [];
 
     try {
       if (mode === 'ARP_PROBE') {
-        // Read Windows/Linux ARP cache safely to detect live LAN neighbors without flooding
-        const { stdout } = await execAsync('arp -a', { timeout: 5000 }).catch(() => ({ stdout: '' }));
-        const lines = stdout.split(/\r?\n/);
-        for (const line of lines) {
-          const match = line.match(/(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F:-]{17})\s+/);
-          if (match) {
-            const ip = match[1];
-            const mac = match[2].replace(/-/g, ':').toUpperCase();
-            if (ip.startsWith(basePrefix + '.') && !ip.endsWith('.255') && !mac.startsWith('FF:FF')) {
-              let hostname: string | undefined;
-              try {
-                const names = await dns.reverse(ip);
-                hostname = names[0];
-              } catch {
-                // Reverse DNS optional in LAN
-              }
-              discoveredHosts.push({ ip, mac, hostname, vendor: lookupOui(mac) || undefined });
-            }
+        // Active LAN sweep: concurrent ICMP ping + lightweight TCP port probe (Windows/Linux/Docker compatible)
+        const COMMON_PORTS = [445, 135, 3389, 80, 443, 22, 9100];
+        const aliveMap = new Map<string, number[]>();
+
+        await runWithConcurrency(candidateIps, 48, async (ip) => {
+          const [pingOk, portResults] = await Promise.all([
+            pingHost(ip, 400),
+            Promise.all(COMMON_PORTS.map(async (p) => ((await probeTcpPort(ip, p, 300)) ? p : null))),
+          ]);
+          const openPorts = portResults.filter((p): p is number => p !== null);
+          if (pingOk || openPorts.length > 0) {
+            aliveMap.set(ip, openPorts);
+          }
+        });
+
+        // Read freshly populated OS ARP table (Windows `arp -a` & Linux `arp -a` / `ip neigh`)
+        const arpMap = await readArpTable();
+
+        // Also include any same-subnet host present in ARP cache (catches stealth-firewall hosts that answer ARP)
+        for (const [ip] of arpMap.entries()) {
+          if (isIpInCidr(ip, networkInt, maskInt) && !ip.endsWith('.255') && !ip.endsWith('.0') && !aliveMap.has(ip)) {
+            aliveMap.set(ip, []);
           }
         }
-      }
 
-      // If running in demo or isolated environment with no matching ARP hosts on configured VLAN, correlate simulated LAN device
-      if (discoveredHosts.length === 0) {
+        // Resolve reverse DNS hostnames concurrently for alive hosts
+        const aliveIps = Array.from(aliveMap.keys()).sort((a, b) => ipToInt(a) - ipToInt(b));
+        await runWithConcurrency(aliveIps, 24, async (ip) => {
+          const mac = arpMap.get(ip);
+          const openPorts = aliveMap.get(ip) || [];
+          const hostname = await resolveHostnameWithTimeout(ip, 800);
+          discoveredHosts.push({
+            ip,
+            mac,
+            hostname,
+            vendor: lookupOui(mac) || undefined,
+            openPorts: openPorts.length > 0 ? openPorts.join(', ') : undefined,
+          });
+        });
+        discoveredHosts.sort((a, b) => ipToInt(a.ip) - ipToInt(b.ip));
+      } else if (mode === 'DEMO_SIMULATE') {
+        const basePrefix = network.cidr.split('/')[0].split('.').slice(0, 3).join('.');
         const randOctet = Math.floor(120 + Math.random() * 80);
-        const simIp = `${basePrefix}.${randOctet}`;
-        const simMac = `00:1A:2B:${Math.floor(10 + Math.random() * 80)}:${Math.floor(10 + Math.random() * 80)}:${Math.floor(10 + Math.random() * 80)}`;
         discoveredHosts.push({
-          ip: simIp,
-          mac: simMac,
+          ip: `${basePrefix}.${randOctet}`,
+          mac: `00:1A:2B:${Math.floor(10 + Math.random() * 80)}:${Math.floor(10 + Math.random() * 80)}:${Math.floor(10 + Math.random() * 80)}`,
           hostname: `LAN-HOST-${randOctet}`,
           vendor: 'ASUSTek Computer Inc.',
+          openPorts: '135, 445',
         });
       }
 
@@ -220,7 +405,7 @@ export class DiscoveryService {
               ipAddress: h.ip,
               macAddress: h.mac || null,
               macVendor: h.vendor || null,
-              openPorts: '135, 445',
+              openPorts: h.openPorts || null,
             },
           });
           newDevicesFound++;
@@ -231,7 +416,7 @@ export class DiscoveryService {
         where: { id: scan.id },
         data: {
           status: 'COMPLETED',
-          hostsScanned: 254,
+          hostsScanned: candidateIps.length,
           hostsAlive: discoveredHosts.length,
           newDevicesFound,
           summaryJson: JSON.stringify(discoveredHosts),

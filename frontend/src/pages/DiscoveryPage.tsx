@@ -95,7 +95,7 @@ export const DiscoveryPage: React.FC = () => {
     setScanningId(networkId);
     setFeedback(null);
     try {
-      const res = await api.post(`/discovery/networks/${networkId}/scan`, { mode: 'ARP_PROBE' });
+      const res = await api.post(`/discovery/networks/${networkId}/scan`, { mode: 'ARP_PROBE' }, { timeout: 90000 });
       setFeedback({
         type: 'ok',
         text: `Hoàn tất quét ${res.data.network?.cidr}: phát hiện ${res.data.hostsAlive} host phản hồi, ${res.data.newDevicesFound} thiết bị mới.`,
