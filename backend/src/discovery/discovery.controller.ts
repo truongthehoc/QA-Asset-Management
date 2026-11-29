@@ -59,6 +59,15 @@ export class DiscoveryController {
     return this.discoveryService.approveDevice(id, body, user, req.ip);
   }
 
+  @Post('devices/bulk-ignore')
+  @RequirePermissions('discovery.approve')
+  bulkIgnore(
+    @Body() body: { ids?: string[]; ignoreAll?: boolean; reason?: string },
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.discoveryService.bulkIgnoreDevices(body?.ids, Boolean(body?.ignoreAll), body?.reason || '', user);
+  }
+
   @Patch('devices/:id/ignore')
   @RequirePermissions('discovery.approve')
   ignore(@Param('id') id: string, @Body() body: { reason?: string }, @CurrentUser() user: AuthUser) {

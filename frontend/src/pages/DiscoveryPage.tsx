@@ -31,6 +31,8 @@ export const DiscoveryPage: React.FC = () => {
   const [meta, setMeta] = useState<any>({ departments: [], assetTypes: [], locations: [], suppliers: [] });
   const [loading, setLoading] = useState(true);
   const [scanningId, setScanningId] = useState<string | null>(null);
+  const [bulkIgnoring, setBulkIgnoring] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Add / Edit Network Modal
@@ -83,7 +85,48 @@ export const DiscoveryPage: React.FC = () => {
     });
     if (reason === null) return;
     await api.patch(`/discovery/devices/${dev.id}/ignore`, { reason });
+    setSelectedIds((prev) => prev.filter((id) => id !== dev.id));
+    window.dispatchEvent(new Event('itam:refresh-badges'));
     loadAll();
+  };
+
+  const handleBulkIgnore = async (ignoreAll: boolean) => {
+    const count = ignoreAll ? pendingDevices.length : selectedIds.length;
+    if (count === 0) return;
+    const reason = await prompt({
+      title: ignoreAll ? `Bỏ qua tất cả (${count} thiết bị)` : `Bỏ qua ${count} thiết bị đã chọn`,
+      message: ignoreAll
+        ? `Xác nhận bỏ qua toàn bộ ${count} thiết bị đang chờ duyệt khỏi danh sách quản lý? (Có thể khôi phục lại trong tab "Tất cả thiết bị phát hiện")`
+        : `Xác nhận bỏ qua ${count} thiết bị đã chọn khỏi danh sách quản lý?`,
+      defaultValue: 'Thiết bị không thuộc diện quản lý / bỏ qua hàng loạt',
+      inputLabel: 'Lý do bỏ qua',
+      confirmLabel: ignoreAll ? `Bỏ qua tất cả (${count})` : `Bỏ qua ${count} thiết bị`,
+      tone: 'warning',
+    });
+    if (reason === null) return;
+    setBulkIgnoring(true);
+    try {
+      const res = await api.post('/discovery/devices/bulk-ignore', {
+        ids: ignoreAll ? undefined : selectedIds,
+        ignoreAll,
+        reason,
+      });
+      setSelectedIds([]);
+      setFeedback({
+        type: 'ok',
+        text: `Đã bỏ qua ${res.data?.ignoredCount ?? count} thiết bị.`,
+      });
+      window.dispatchEvent(new Event('itam:refresh-badges'));
+      loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.response?.data?.message || 'Không thể bỏ qua hàng loạt.' });
+    } finally {
+      setBulkIgnoring(false);
+    }
+  };
+
+  const toggleSelectId = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
   const handleRestore = async (dev: any) => {
@@ -247,33 +290,123 @@ export const DiscoveryPage: React.FC = () => {
       </div>
 
       {/* Pending & All Discovered Devices */}
-      {(tab === 'pending' || tab === 'all') && (
-        <div className="panel overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr>
-                  <th className="th-cell w-12 text-center">STT</th>
-                  <th className="th-cell">Thiết bị / Hostname</th>
-                  <th className="th-cell">Nguồn</th>
-                  <th className="th-cell">Mạng (IP / MAC)</th>
-                  <th className="th-cell">Cấu hình thu thập</th>
-                  <th className="th-cell">Trạng thái</th>
-                  <th className="th-cell">Phát hiện gần nhất</th>
-                  <th className="th-cell text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(tab === 'pending' ? pendingDevices : devices).length === 0 ? (
+      {(tab === 'pending' || tab === 'all') && (() => {
+        const list = tab === 'pending' ? pendingDevices : devices;
+        const selectableIds = list
+          .filter((d) => ['PENDING', 'VERIFY_CONFLICT'].includes(d.approvalStatus))
+          .map((d) => d.id);
+        const selectedInList = selectedIds.filter((id) => selectableIds.includes(id));
+        const allSelected = selectableIds.length > 0 && selectedInList.length === selectableIds.length;
+        const showSelectCol = can('discovery.approve') && selectableIds.length > 0;
+
+        const toggleSelectAll = () => {
+          if (allSelected) {
+            setSelectedIds((prev) => prev.filter((id) => !selectableIds.includes(id)));
+          } else {
+            setSelectedIds(Array.from(new Set([...selectedIds, ...selectableIds])));
+          }
+        };
+
+        return (
+          <div className="panel overflow-hidden">
+            {can('discovery.approve') && pendingDevices.length > 0 && (
+              <div className="px-4 py-2.5 border-b border-line bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3 text-xs text-ink-secondary">
+                  {selectedInList.length > 0 ? (
+                    <>
+                      <span>
+                        Đã chọn <strong className="text-brand font-mono">{selectedInList.length}</strong> / {selectableIds.length} thiết bị chờ duyệt
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIds([])}
+                        className="text-ink-muted hover:text-ink-primary underline"
+                      >
+                        Bỏ chọn
+                      </button>
+                    </>
+                  ) : (
+                    <span>Chọn từng thiết bị bằng ô kiểm để bỏ qua hàng loạt, hoặc dùng nút Bỏ qua tất cả.</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {selectedInList.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={bulkIgnoring}
+                      onClick={() => handleBulkIgnore(false)}
+                      className="btn-secondary text-amber-800 border-amber-300 bg-amber-50 hover:bg-amber-100 px-3 py-1.5 text-xs"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      Bỏ qua đã chọn ({selectedInList.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={bulkIgnoring}
+                    onClick={() => handleBulkIgnore(true)}
+                    className="btn-secondary text-red-600 border-red-200 hover:bg-red-50 px-3 py-1.5 text-xs"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    {bulkIgnoring ? 'Đang xử lý...' : `Bỏ qua tất cả (${pendingDevices.length})`}
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
                   <tr>
-                    <td colSpan={8} className="td-cell text-center text-ink-muted py-10">
-                      Không có thiết bị nào trong danh sách này.
-                    </td>
+                    {showSelectCol && (
+                      <th className="th-cell w-10 text-center">
+                        <input
+                          type="checkbox"
+                          checked={allSelected}
+                          onChange={toggleSelectAll}
+                          aria-label="Chọn tất cả thiết bị chờ duyệt"
+                          className="w-4 h-4 accent-brand cursor-pointer rounded"
+                        />
+                      </th>
+                    )}
+                    <th className="th-cell w-12 text-center">STT</th>
+                    <th className="th-cell">Thiết bị / Hostname</th>
+                    <th className="th-cell">Nguồn</th>
+                    <th className="th-cell">Mạng (IP / MAC)</th>
+                    <th className="th-cell">Cấu hình thu thập</th>
+                    <th className="th-cell">Trạng thái</th>
+                    <th className="th-cell">Phát hiện gần nhất</th>
+                    <th className="th-cell text-right">Thao tác</th>
                   </tr>
-                ) : (
-                  (tab === 'pending' ? pendingDevices : devices).map((dev, idx) => (
-                    <tr key={dev.id} className="hover:bg-slate-50/70">
-                      <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
+                </thead>
+                <tbody>
+                  {list.length === 0 ? (
+                    <tr>
+                      <td colSpan={showSelectCol ? 9 : 8} className="td-cell text-center text-ink-muted py-10">
+                        Không có thiết bị nào trong danh sách này.
+                      </td>
+                    </tr>
+                  ) : (
+                    list.map((dev, idx) => {
+                      const isSelectable = ['PENDING', 'VERIFY_CONFLICT'].includes(dev.approvalStatus);
+                      const isChecked = isSelectable && selectedIds.includes(dev.id);
+                      return (
+                        <tr key={dev.id} className={`hover:bg-slate-50/70 ${isChecked ? 'bg-sky-50/50' : ''}`}>
+                          {showSelectCol && (
+                            <td className="td-cell text-center">
+                              {isSelectable ? (
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => toggleSelectId(dev.id)}
+                                  aria-label={`Chọn ${dev.hostname || dev.ipAddress}`}
+                                  className="w-4 h-4 accent-brand cursor-pointer rounded"
+                                />
+                              ) : (
+                                <span className="text-ink-muted/40">—</span>
+                              )}
+                            </td>
+                          )}
+                          <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
                       <td className="td-cell">
                         <div className="font-medium text-ink-primary">{dev.hostname || 'Chưa phân giải tên'}</div>
                         <div className="text-xs text-ink-muted">
@@ -352,14 +485,16 @@ export const DiscoveryPage: React.FC = () => {
                           )}
                         </div>
                       </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Registered Agents Tab */}
       {tab === 'agents' && (

@@ -664,6 +664,48 @@ export class DiscoveryService {
     return updated;
   }
 
+  async bulkIgnoreDevices(
+    ids: string[] | undefined,
+    ignoreAll: boolean,
+    reason: string,
+    actor: AuthUser,
+  ) {
+    const cleanReason = (reason || '').trim() || 'Bỏ qua hàng loạt theo xác minh của IT';
+    const where: any = {
+      approvalStatus: { in: ['PENDING', 'VERIFY_CONFLICT'] },
+    };
+    if (!ignoreAll) {
+      const validIds = Array.isArray(ids) ? ids.filter(Boolean) : [];
+      if (validIds.length === 0) {
+        throw new BadRequestException('Vui lòng chọn ít nhất một thiết bị để bỏ qua.');
+      }
+      where.id = { in: validIds };
+    }
+
+    const result = await this.prisma.discoveredDevice.updateMany({
+      where,
+      data: {
+        approvalStatus: 'IGNORED',
+        ignoreReason: cleanReason,
+        reviewedBy: actor.fullName,
+        reviewedAt: new Date(),
+      },
+    });
+
+    if (result.count > 0) {
+      await this.auditService.log({
+        userId: actor.id,
+        actorName: actor.fullName,
+        action: 'DISCOVERED_DEVICE_BULK_IGNORED',
+        entityType: 'DiscoveredDevice',
+        newValue: `${result.count} thiết bị (${ignoreAll ? 'Bỏ qua tất cả' : 'Bỏ qua theo lựa chọn'})`,
+        reason: cleanReason,
+      });
+    }
+
+    return { ignoredCount: result.count };
+  }
+
   async restoreDevice(discoveredId: string, actor: AuthUser) {
     return this.prisma.discoveredDevice.update({
       where: { id: discoveredId },
