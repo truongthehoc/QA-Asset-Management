@@ -28,9 +28,19 @@ interface ReleaseNote {
 
 const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.0.28',
+    date: '29/11/2026',
+    tag: 'Mới nhất',
+    highlights: [
+      { type: 'fix', text: 'Khắc phục lỗi WMI BatteryStaticData trên PowerShell 5.1, bổ sung fallback powercfg và hoàn thiện thu thập tình trạng pin Laptop + phân vùng ổ đĩa chi tiết (v1.6.0-ps).' },
+      { type: 'improve', text: 'Nâng cấp cơ chế tự động cập nhật Agent OTA (Mutex bàn giao tiến trình, hỗ trợ Tray & Mode=Once, thêm nút đẩy lệnh CHECK_UPDATE và đồng bộ danh sách phiên bản Agent kèm tên file có số phiên bản).' },
+      { type: 'improve', text: 'Tối ưu giao diện Chi tiết tài sản: thu gọn mặc định thông tin RAM, cân bằng lưới 2x2 kèm phối màu phân tách từng khung cấu hình, tách riêng Ngày mua và Ngày đưa vào sử dụng, đổi màu mã tài sản theo màu hệ thống.' },
+    ],
+  },
+  {
     version: '1.0.12',
     date: '28/11/2026',
-    tag: 'Mới nhất',
+    tag: 'Cập nhật',
     highlights: [
       { type: 'feature', text: 'Bổ sung trang Thông tin phần mềm hiển thị phiên bản, nhật ký cập nhật và quy trình hướng dẫn sử dụng.' },
       { type: 'feature', text: 'Thiết kế trang Thông tin tài khoản riêng (/profile) hỗ trợ tải ảnh đại diện tối đa 20MB và cập nhật Email, Số điện thoại.' },

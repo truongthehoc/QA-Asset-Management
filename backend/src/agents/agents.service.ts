@@ -278,6 +278,7 @@ export class AgentsService {
       ipAddress?: string;
       agentVersion?: string;
       scriptSha256?: string;
+      traySha256?: string;
       cpuLoadPercent?: number;
       ramUsedPercent?: number;
       uptimeSeconds?: number;
@@ -317,12 +318,15 @@ export class AgentsService {
       });
     }
 
-    // OTA Auto-Update check (compare live ITAssetAgent.ps1 SHA-256 on server vs running client)
+    // OTA Auto-Update check (compare live ITAssetAgent.ps1 & ITAssetAgentTray.ps1 SHA-256 on server vs running client)
     let updateInfo: any = { available: false };
     try {
       const meta = this.getLivePsAgentMeta();
       const clientHash = (payload.scriptSha256 || '').trim().toLowerCase();
-      const available = Boolean(clientHash) && clientHash !== meta.agentSha256;
+      const clientTrayHash = (payload.traySha256 || '').trim().toLowerCase();
+      const scriptDiff = Boolean(clientHash) && clientHash !== meta.agentSha256;
+      const trayDiff = Boolean(clientHash) && Boolean(clientTrayHash) && Boolean(meta.traySha256) && clientTrayHash !== meta.traySha256;
+      const available = scriptDiff || trayDiff;
       updateInfo = {
         available,
         version: meta.version,
@@ -350,13 +354,20 @@ export class AgentsService {
       }
     }
 
-    const processors = Array.isArray(payload.processors) ? payload.processors : [];
-    const memoryModules = Array.isArray(payload.memoryModules) ? payload.memoryModules : [];
-    const disks = Array.isArray(payload.disks) ? payload.disks : [];
-    const networkAdapters = Array.isArray(payload.networkAdapters) ? payload.networkAdapters : [];
-    const graphics = Array.isArray(payload.graphics) ? payload.graphics : [];
-    const monitors = Array.isArray(payload.monitors) ? payload.monitors : [];
-    const software = Array.isArray(payload.software) ? payload.software : [];
+    const toArray = (val: any): any[] => {
+      if (Array.isArray(val)) return val;
+      if (val && typeof val === 'object') return [val];
+      return [];
+    };
+
+    const processors = toArray(payload.processors);
+    const memoryModules = toArray(payload.memoryModules);
+    const disks = toArray(payload.disks);
+    const logicalDrives = toArray(payload.logicalDrives);
+    const networkAdapters = toArray(payload.networkAdapters);
+    const graphics = toArray(payload.graphics);
+    const monitors = toArray(payload.monitors);
+    const software = toArray(payload.software);
 
     // Load unauthorized software keywords from SystemSettings
     const unauthSetting = await this.prisma.systemSetting.findUnique({
@@ -396,7 +407,7 @@ export class AgentsService {
         totalRamGb,
         totalDiskGb,
         rawPayloadJson: JSON.stringify({
-          logicalDrives: Array.isArray(payload.logicalDrives) ? payload.logicalDrives : [],
+          logicalDrives,
           battery: payload.battery && typeof payload.battery === 'object' ? payload.battery : null,
         }),
         processors: {
@@ -963,8 +974,43 @@ export class AgentsService {
     return updated;
   }
 
+  private async ensureCurrentPsVersionRecord() {
+    try {
+      const meta = this.getLivePsAgentMeta();
+      const existing = await this.prisma.agentVersion.findUnique({
+        where: { version: meta.version },
+      });
+      if (!existing) {
+        await this.prisma.agentVersion.updateMany({ data: { isLatest: false } });
+        await this.prisma.agentVersion.create({
+          data: {
+            version: meta.version,
+            releaseNotes:
+              'PowerShell Native Agent (OTA): Thu thập chi tiết phân vùng ổ cứng (C:, D:...), tình trạng pin Laptop (độ chai, chu kỳ sạc, mWh), tự động cập nhật OTA qua Heartbeat không cần cài lại.',
+            downloadUrl: `/api/v1/agents/download-installer (ITAssetAgent-Setup-v${meta.version}.bat)`,
+            sha256Hash: meta.agentSha256,
+            isLatest: true,
+            isMandatory: false,
+            releasedAt: new Date(meta.updatedAt),
+          },
+        });
+      } else if (existing.sha256Hash !== meta.agentSha256) {
+        await this.prisma.agentVersion.update({
+          where: { id: existing.id },
+          data: {
+            sha256Hash: meta.agentSha256,
+            releasedAt: new Date(meta.updatedAt),
+          },
+        });
+      }
+    } catch {
+      // ignore if windows-agent source directory is unavailable
+    }
+  }
+
   async listVersions() {
-    return this.prisma.agentVersion.findMany({ orderBy: { releasedAt: 'desc' } });
+    await this.ensureCurrentPsVersionRecord();
+    return this.prisma.agentVersion.findMany({ orderBy: [{ isLatest: 'desc' }, { releasedAt: 'desc' }] });
   }
 
   async createVersion(data: { version: string; releaseNotes?: string; downloadUrl?: string; isLatest?: boolean; isMandatory?: boolean }) {
@@ -987,6 +1033,7 @@ export class AgentsService {
     const candidates = [
       path.resolve(process.cwd(), '..', 'agent', 'windows-agent'),
       path.resolve(process.cwd(), 'agent', 'windows-agent'),
+      '/agent/windows-agent',
       path.resolve(__dirname, '..', '..', '..', '..', 'agent', 'windows-agent'),
     ];
     for (const dir of candidates) {
@@ -997,20 +1044,108 @@ export class AgentsService {
     throw new NotFoundException('Không tìm thấy thư mục mã nguồn agent/windows-agent trên máy chủ.');
   }
 
-  private readonly currentPsAgentVersion = '1.5.0-ps';
+  private readonly currentPsAgentVersion = '1.6.0-ps';
+  private psAgentCache: {
+    agentMtimeMs: number;
+    trayMtimeMs: number;
+    version: string;
+    agentBuf: Buffer;
+    agentSha256: string;
+    trayBuf: Buffer | null;
+    traySha256: string | null;
+    updatedAt: string;
+  } | null = null;
 
   private getLivePsAgentMeta() {
     const agentDir = this.resolveWindowsAgentDir();
-    const agentBuf = fs.readFileSync(path.join(agentDir, 'ITAssetAgent.ps1'));
+    const agentPath = path.join(agentDir, 'ITAssetAgent.ps1');
     const trayPath = path.join(agentDir, 'ITAssetAgentTray.ps1');
-    const trayBuf = fs.existsSync(trayPath) ? fs.readFileSync(trayPath) : null;
-    return {
+    const agentStat = fs.statSync(agentPath);
+    const trayExists = fs.existsSync(trayPath);
+    const trayStat = trayExists ? fs.statSync(trayPath) : null;
+    const trayMtimeMs = trayStat ? trayStat.mtimeMs : 0;
+
+    if (
+      this.psAgentCache &&
+      this.psAgentCache.agentMtimeMs === agentStat.mtimeMs &&
+      this.psAgentCache.trayMtimeMs === trayMtimeMs
+    ) {
+      return this.psAgentCache;
+    }
+
+    const agentBuf = fs.readFileSync(agentPath);
+    const trayBuf = trayExists ? fs.readFileSync(trayPath) : null;
+    this.psAgentCache = {
+      agentMtimeMs: agentStat.mtimeMs,
+      trayMtimeMs,
       version: this.currentPsAgentVersion,
       agentBuf,
       agentSha256: crypto.createHash('sha256').update(agentBuf).digest('hex').toLowerCase(),
       trayBuf,
       traySha256: trayBuf ? crypto.createHash('sha256').update(trayBuf).digest('hex').toLowerCase() : null,
+      updatedAt: new Date(Math.max(agentStat.mtimeMs, trayMtimeMs)).toISOString(),
     };
+    return this.psAgentCache;
+  }
+
+  async getOtaInfo() {
+    try {
+      const meta = this.getLivePsAgentMeta();
+      const agents = await this.prisma.deviceAgent.findMany({
+        where: { status: { not: 'REVOKED' } },
+        select: { id: true, agentVersion: true, lastHeartbeatAt: true },
+      });
+      const outdatedCount = agents.filter((a) => a.agentVersion !== meta.version).length;
+      return {
+        available: true,
+        version: meta.version,
+        agentSha256: meta.agentSha256,
+        traySha256: meta.traySha256,
+        updatedAt: meta.updatedAt,
+        totalActiveAgents: agents.length,
+        outdatedCount,
+      };
+    } catch {
+      return {
+        available: false,
+        version: this.currentPsAgentVersion,
+        agentSha256: null,
+        traySha256: null,
+        updatedAt: null,
+        totalActiveAgents: 0,
+        outdatedCount: 0,
+      };
+    }
+  }
+
+  async triggerUpdateAll(actorName: string) {
+    const activeAgents = await this.prisma.deviceAgent.findMany({
+      where: { status: { not: 'REVOKED' } },
+      select: { id: true },
+    });
+    if (activeAgents.length === 0) {
+      return { queued: 0 };
+    }
+    const existingPending = await this.prisma.agentCommand.findMany({
+      where: {
+        agentId: { in: activeAgents.map((a) => a.id) },
+        commandType: 'CHECK_UPDATE',
+        status: 'PENDING',
+      },
+      select: { agentId: true },
+    });
+    const pendingSet = new Set(existingPending.map((c) => c.agentId));
+    const toCreate = activeAgents
+      .filter((a) => !pendingSet.has(a.id))
+      .map((a) => ({
+        agentId: a.id,
+        commandType: 'CHECK_UPDATE',
+        issuedBy: actorName,
+      }));
+    if (toCreate.length > 0) {
+      await this.prisma.agentCommand.createMany({ data: toCreate });
+    }
+    return { queued: toCreate.length, totalActive: activeAgents.length };
   }
 
   getSelfUpdateBundle() {
@@ -1113,7 +1248,7 @@ export class AgentsService {
       '$a1 = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $agentArgs',
       '$t1 = New-ScheduledTaskTrigger -AtStartup',
       '$p1 = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest',
-      '$s1 = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)',
+      '$s1 = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances Parallel -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)',
       'Register-ScheduledTask -TaskName "ITAssetManagementAgent" -Action $a1 -Trigger $t1 -Principal $p1 -Settings $s1 -Force | Out-Null',
       'Start-ScheduledTask -TaskName "ITAssetManagementAgent"',
       '$trayArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"C:\\Program Files\\ITAssetAgent\\ITAssetAgentTray.ps1`""',
@@ -1194,7 +1329,7 @@ export class AgentsService {
     ].join('\r\n');
 
     return {
-      filename: 'ITAssetAgent-Setup.bat',
+      filename: `ITAssetAgent-Setup-v${this.currentPsAgentVersion}.bat`,
       content: Buffer.from(bat, 'utf8'),
     };
   }

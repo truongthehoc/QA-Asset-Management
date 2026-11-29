@@ -137,6 +137,76 @@ function Invoke-ItamApi {
     return Invoke-RestMethod @params
 }
 
+function Get-WmiOrCim {
+    param(
+        [string]$ClassName,
+        [string]$Namespace = "root\cimv2",
+        [string]$Filter = $null
+    )
+    # Windows PowerShell 5.1: Get-CimInstance throws 0x80041001 Generic failure on some root\wmi classes (e.g. BatteryStaticData)
+    if ($PSVersionTable.PSVersion.Major -le 5 -and $Namespace -eq "root\wmi") {
+        try {
+            $wmiParams = @{ Namespace = $Namespace; Class = $ClassName; ErrorAction = "Stop" }
+            if ($Filter) { $wmiParams.Filter = $Filter }
+            $res = @(Get-WmiObject @wmiParams)
+            if ($res.Count -gt 0) { return $res }
+        } catch {}
+    }
+    try {
+        $cimParams = @{ Namespace = $Namespace; ClassName = $ClassName; ErrorAction = "Stop" }
+        if ($Filter) { $cimParams.Filter = $Filter }
+        $res = @(Get-CimInstance @cimParams)
+        if ($res.Count -gt 0) { return $res }
+    } catch {}
+    if ($PSVersionTable.PSVersion.Major -le 5) {
+        try {
+            $wmiParams = @{ Namespace = $Namespace; Class = $ClassName; ErrorAction = "Stop" }
+            if ($Filter) { $wmiParams.Filter = $Filter }
+            return @(Get-WmiObject @wmiParams)
+        } catch {}
+    }
+    return @()
+}
+
+function Get-BatteryReportFallback {
+    $xmlPath = Join-Path $env:TEMP ("itam-bat-" + [guid]::NewGuid().ToString("N") + ".xml")
+    try {
+        $p = Start-Process -FilePath "powercfg.exe" -ArgumentList "/batteryreport /xml /output `"$xmlPath`"" -WindowStyle Hidden -PassThru -Wait
+        if (-not (Test-Path -LiteralPath $xmlPath)) { return $null }
+        [xml]$doc = Get-Content -LiteralPath $xmlPath -Raw -Encoding UTF8
+        $bats = @($doc.BatteryReport.Batteries.Battery)
+        if ($bats.Count -eq 0) { return $null }
+        $designSum = 0
+        $fullSum = 0
+        $cycleVal = $null
+        $mfgVal = $null
+        $nameVal = $null
+        $chemVal = $null
+        foreach ($b in $bats) {
+            if ($b.DesignCapacity -and [double]$b.DesignCapacity -gt 0) { $designSum += [int]$b.DesignCapacity }
+            if ($b.FullChargeCapacity -and [double]$b.FullChargeCapacity -gt 0) { $fullSum += [int]$b.FullChargeCapacity }
+            if ($null -eq $cycleVal -and $b.CycleCount -and [int]$b.CycleCount -gt 0) { $cycleVal = [int]$b.CycleCount }
+            if (-not $mfgVal -and $b.Manufacturer) { $mfgVal = ([string]$b.Manufacturer).Trim() }
+            if (-not $nameVal -and $b.Id) { $nameVal = ([string]$b.Id).Trim() }
+            if (-not $chemVal -and $b.Chemistry) { $chemVal = ([string]$b.Chemistry).Trim() }
+        }
+        return [ordered]@{
+            designCap  = $designSum
+            fullCap    = $fullSum
+            cycleCount = $cycleVal
+            mfg        = $mfgVal
+            name       = $nameVal
+            chemistry  = $chemVal
+        }
+    } catch {
+        return $null
+    } finally {
+        if (Test-Path -LiteralPath $xmlPath) {
+            Remove-Item -LiteralPath $xmlPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Collect-HardwareInventory {
     $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
     $csp = Get-CimInstance -ClassName Win32_ComputerSystemProduct -ErrorAction SilentlyContinue
@@ -152,6 +222,26 @@ function Collect-HardwareInventory {
 
     $totalRamGb = if ($cs -and $cs.TotalPhysicalMemory) { [math]::Round($cs.TotalPhysicalMemory / 1GB, 1) } else { 0 }
     $totalDiskGb = 0
+
+    # Enrich physical disk media type (NVMe SSD / SATA SSD / HDD) via Storage module
+    $physMediaByIndex = @{}
+    try {
+        $pDisks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue)
+        foreach ($pd in $pDisks) {
+            if ($null -ne $pd.DeviceId -and "$($pd.DeviceId)" -match '^\d+$') {
+                $dIdx = [int]$pd.DeviceId
+                $mt = [string]$pd.MediaType
+                $bt = [string]$pd.BusType
+                $label = if ($bt -match "NVMe") { "NVMe SSD" }
+                         elseif ($mt -eq "SSD" -and $bt -match "SATA") { "SATA SSD" }
+                         elseif ($mt -eq "SSD") { "SSD" }
+                         elseif ($mt -eq "HDD") { "HDD" }
+                         else { $null }
+                if ($label) { $physMediaByIndex[$dIdx] = $label }
+            }
+        }
+    } catch {}
+
     # Map LogicalDrive (C:, D:, E:...) -> Physical Disk (DiskIndex & Model)
     $diskByIndex = @{}
     foreach ($d in $disks) {
@@ -164,24 +254,69 @@ function Collect-HardwareInventory {
         }
     }
     $driveToDisk = @{}
+    # Primary: Storage module Get-Partition (works reliably with GPT, NVMe, Storage Spaces)
     try {
-        $ld2p = Get-CimInstance -ClassName Win32_LogicalDiskToPartition -ErrorAction SilentlyContinue
-        foreach ($link in $ld2p) {
-            $partId = if ($link.Antecedent -and $link.Antecedent.DeviceID) { [string]$link.Antecedent.DeviceID } else { "" }
-            $drvId  = if ($link.Dependent -and $link.Dependent.DeviceID) { ([string]$link.Dependent.DeviceID).Trim().ToUpper() } else { "" }
-            if ($drvId -and $partId -match 'Disk #(\d+)') {
-                $dIdx = [int]$Matches[1]
-                if ($diskByIndex.ContainsKey($dIdx)) {
-                    $driveToDisk[$drvId] = $diskByIndex[$dIdx]
-                } else {
-                    $driveToDisk[$drvId] = [ordered]@{ index = $dIdx; model = "Disk #$dIdx"; serial = "" }
-                }
+        $parts = @(Get-Partition -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter })
+        foreach ($pt in $parts) {
+            $drvId = (([string]$pt.DriveLetter).Trim().ToUpper() + ":")
+            $dIdx = [int]$pt.DiskNumber
+            if ($diskByIndex.ContainsKey($dIdx)) {
+                $driveToDisk[$drvId] = $diskByIndex[$dIdx]
+            } else {
+                $diskFriendly = "Disk #$dIdx"
+                try {
+                    $gd = Get-Disk -Number $dIdx -ErrorAction SilentlyContinue
+                    if ($gd -and $gd.FriendlyName) { $diskFriendly = ([string]$gd.FriendlyName).Trim() }
+                } catch {}
+                $driveToDisk[$drvId] = [ordered]@{ index = $dIdx; model = $diskFriendly; serial = "" }
             }
         }
     } catch {}
 
+    # Fallback: Win32_LogicalDiskToPartition
+    if ($driveToDisk.Count -eq 0) {
+        try {
+            $ld2p = Get-CimInstance -ClassName Win32_LogicalDiskToPartition -ErrorAction SilentlyContinue
+            foreach ($link in $ld2p) {
+                $partId = if ($link.Antecedent -and $link.Antecedent.DeviceID) { [string]$link.Antecedent.DeviceID } else { [string]$link.Antecedent }
+                $drvId = if ($link.Dependent -and $link.Dependent.DeviceID) { ([string]$link.Dependent.DeviceID).Trim().ToUpper() } else { "" }
+                if (-not $drvId -and ([string]$link.Dependent) -match 'DeviceID="([A-Za-z]:)"') {
+                    $drvId = $Matches[1].ToUpper()
+                }
+                if ($drvId -and $partId -match 'Disk #(\d+)') {
+                    $dIdx = [int]$Matches[1]
+                    if ($diskByIndex.ContainsKey($dIdx)) {
+                        $driveToDisk[$drvId] = $diskByIndex[$dIdx]
+                    } else {
+                        $driveToDisk[$drvId] = [ordered]@{ index = $dIdx; model = "Disk #$dIdx"; serial = "" }
+                    }
+                }
+            }
+        } catch {}
+    }
+
     $freeDiskGb = 0
-    $logicalDriveList = @()
+    $logicalDriveList = New-Object System.Collections.Generic.List[object]
+    $partitionsByDisk = @{}
+    $freeGbByDisk = @{}
+
+    # Fallback to .NET DriveInfo if Win32_LogicalDisk returns empty
+    if ($logical.Count -eq 0) {
+        try {
+            foreach ($di in [System.IO.DriveInfo]::GetDrives()) {
+                if ($di.DriveType -eq [System.IO.DriveType]::Fixed -and $di.IsReady) {
+                    $logical += [PSCustomObject]@{
+                        DeviceID   = $di.Name.TrimEnd('\').ToUpper()
+                        VolumeName = $di.VolumeLabel
+                        FileSystem = $di.DriveFormat
+                        Size       = $di.TotalSize
+                        FreeSpace  = $di.AvailableFreeSpace
+                    }
+                }
+            }
+        } catch {}
+    }
+
     foreach ($ld in ($logical | Sort-Object DeviceID)) {
         $sizeBytes = if ($ld.Size) { [double]$ld.Size } else { [double]0 }
         $freeBytes = if ($ld.FreeSpace) { [double]$ld.FreeSpace } else { [double]0 }
@@ -197,7 +332,14 @@ function Collect-HardwareInventory {
         if ($ld.DeviceID -and $totGb -gt 0) {
             $letter = ($ld.DeviceID -as [string]).Trim().ToUpper()
             $phys = if ($driveToDisk.ContainsKey($letter)) { $driveToDisk[$letter] } else { $null }
-            $logicalDriveList += [ordered]@{
+            if ($phys) {
+                $dIdx = [int]$phys.index
+                if (-not $partitionsByDisk.ContainsKey($dIdx)) { $partitionsByDisk[$dIdx] = @() }
+                $partitionsByDisk[$dIdx] += $letter
+                if (-not $freeGbByDisk.ContainsKey($dIdx)) { $freeGbByDisk[$dIdx] = [double]0 }
+                $freeGbByDisk[$dIdx] += $frGb
+            }
+            $logicalDriveList.Add([ordered]@{
                 driveLetter = $letter
                 volumeName  = if ($ld.VolumeName) { ($ld.VolumeName -as [string]).Trim() } else { "" }
                 fileSystem  = if ($ld.FileSystem) { ($ld.FileSystem -as [string]).Trim() } else { "" }
@@ -207,50 +349,64 @@ function Collect-HardwareInventory {
                 usedPercent = $usedPct
                 diskIndex   = if ($phys) { $phys.index } else { $null }
                 diskModel   = if ($phys) { $phys.model } else { $null }
-            }
+            })
         }
     }
 
     # Laptop Battery Info & Wear Level (returns $null on desktops without battery)
     $batteryInfo = $null
     try {
-        $bat = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($bat) {
+        $bats = @(Get-WmiOrCim -ClassName "Win32_Battery")
+        $bStaticList = @(Get-WmiOrCim -Namespace "root\wmi" -ClassName "BatteryStaticData")
+        $bFullList = @(Get-WmiOrCim -Namespace "root\wmi" -ClassName "BatteryFullChargedCapacity")
+        $bCycleList = @(Get-WmiOrCim -Namespace "root\wmi" -ClassName "BatteryCycleCount")
+        $bStatusList = @(Get-WmiOrCim -Namespace "root\wmi" -ClassName "BatteryStatus")
+
+        $bat = $bats | Select-Object -First 1
+        $bStatus = $bStatusList | Select-Object -First 1
+        if ($bat -or $bStaticList.Count -gt 0 -or $bFullList.Count -gt 0 -or $bStatus) {
             $designCap = 0
             $fullCap = 0
             $cycleCount = $null
             $batMfg = $null
-            $batName = if ($bat.Name) { ($bat.Name -as [string]).Trim() } else { "System Battery" }
+            $batName = if ($bat -and $bat.Name) { ($bat.Name -as [string]).Trim() } else { "System Battery" }
 
-            try {
-                $bStatic = Get-CimInstance -Namespace "root\wmi" -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($bStatic) {
-                    if ($bStatic.DesignedCapacity -and [double]$bStatic.DesignedCapacity -gt 0) {
-                        $designCap = [int]$bStatic.DesignedCapacity
-                    }
-                    if ($bStatic.ManufactureName) { $batMfg = ($bStatic.ManufactureName -as [string]).Trim() }
-                    if ($bStatic.DeviceName -and ($bStatic.DeviceName -as [string]).Trim()) {
-                        $batName = ($bStatic.DeviceName -as [string]).Trim()
-                    }
+            foreach ($bs in $bStaticList) {
+                if ($bs.DesignedCapacity -and [double]$bs.DesignedCapacity -gt 0) {
+                    $designCap += [int]$bs.DesignedCapacity
                 }
-            } catch {}
-
-            try {
-                $bFull = Get-CimInstance -Namespace "root\wmi" -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($bFull -and $bFull.FullChargedCapacity -and [double]$bFull.FullChargedCapacity -gt 0) {
-                    $fullCap = [int]$bFull.FullChargedCapacity
+                if (-not $batMfg -and $bs.ManufactureName) { $batMfg = ($bs.ManufactureName -as [string]).Trim() }
+                if ($bs.DeviceName -and ($bs.DeviceName -as [string]).Trim() -and $batName -eq "System Battery") {
+                    $batName = ($bs.DeviceName -as [string]).Trim()
                 }
-            } catch {}
+            }
 
-            try {
-                $bCycle = Get-CimInstance -Namespace "root\wmi" -ClassName BatteryCycleCount -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($bCycle -and $null -ne $bCycle.CycleCount -and [int]$bCycle.CycleCount -gt 0) {
-                    $cycleCount = [int]$bCycle.CycleCount
+            foreach ($bf in $bFullList) {
+                if ($bf.FullChargedCapacity -and [double]$bf.FullChargedCapacity -gt 0) {
+                    $fullCap += [int]$bf.FullChargedCapacity
                 }
-            } catch {}
+            }
 
-            if ($designCap -le 0 -and $bat.DesignCapacity -and [double]$bat.DesignCapacity -gt 0) {
+            foreach ($bc in $bCycleList) {
+                if ($null -ne $bc.CycleCount -and [int]$bc.CycleCount -gt 0) {
+                    $cycleCount = if ($null -eq $cycleCount) { [int]$bc.CycleCount } else { [math]::Max($cycleCount, [int]$bc.CycleCount) }
+                }
+            }
+
+            if ($designCap -le 0 -and $bat -and $bat.DesignCapacity -and [double]$bat.DesignCapacity -gt 0) {
                 $designCap = [int]$bat.DesignCapacity
+            }
+
+            # Fallback to powercfg /batteryreport XML if WMI missed DesignCapacity or FullChargedCapacity
+            if ($designCap -le 0 -or $fullCap -le 0) {
+                $rep = Get-BatteryReportFallback
+                if ($rep) {
+                    if ($designCap -le 0 -and $rep.designCap -gt 0) { $designCap = $rep.designCap }
+                    if ($fullCap -le 0 -and $rep.fullCap -gt 0) { $fullCap = $rep.fullCap }
+                    if ($null -eq $cycleCount -and $null -ne $rep.cycleCount) { $cycleCount = $rep.cycleCount }
+                    if (-not $batMfg -and $rep.mfg) { $batMfg = $rep.mfg }
+                    if ($batName -eq "System Battery" -and $rep.name) { $batName = $rep.name }
+                }
             }
 
             $healthPct = $null
@@ -263,25 +419,46 @@ function Collect-HardwareInventory {
             $chemMap = @{
                 3 = "Lead Acid"; 4 = "NiCd"; 5 = "NiMH"; 6 = "Lithium-Ion"; 7 = "Zinc Air"; 8 = "Lithium Polymer"
             }
-            $chem = if ($bat.Chemistry -and $chemMap.ContainsKey([int]$bat.Chemistry)) { $chemMap[[int]$bat.Chemistry] } else { "Li-Ion" }
+            $chem = if ($bat -and $bat.Chemistry -and $chemMap.ContainsKey([int]$bat.Chemistry)) { $chemMap[[int]$bat.Chemistry] } else { "Li-Ion" }
 
-            $statusCode = [int]$bat.BatteryStatus
-            $statusStr = switch ($statusCode) {
-                1 { "DISCHARGING" }
-                2 { "AC_CONNECTED" }
-                3 { "FULLY_CHARGED" }
-                4 { "LOW" }
-                5 { "CRITICAL" }
-                6 { "CHARGING" }
-                7 { "CHARGING" }
-                8 { "CHARGING" }
-                9 { "CHARGING" }
-                11 { "CHARGING" }
-                default { "UNKNOWN" }
+            $chargePct = if ($bat -and $null -ne $bat.EstimatedChargeRemaining) { [int]$bat.EstimatedChargeRemaining } else { $null }
+            if ($null -eq $chargePct -and $bStatus -and $bStatus.RemainingCapacity -and $fullCap -gt 0) {
+                $chargePct = [math]::Min(100, [math]::Max(0, [int][math]::Round(([double]$bStatus.RemainingCapacity / [double]$fullCap) * 100, 0)))
+            }
+
+            $statusStr = "UNKNOWN"
+            if ($bat -and $null -ne $bat.BatteryStatus) {
+                $statusCode = [int]$bat.BatteryStatus
+                $statusStr = switch ($statusCode) {
+                    1 { "DISCHARGING" }
+                    2 { "AC_CONNECTED" }
+                    3 { "FULLY_CHARGED" }
+                    4 { "LOW" }
+                    5 { "CRITICAL" }
+                    6 { "CHARGING" }
+                    7 { "CHARGING" }
+                    8 { "CHARGING" }
+                    9 { "CHARGING" }
+                    11 { "CHARGING" }
+                    default { "UNKNOWN" }
+                }
+            }
+            # Refine status with live root\wmi BatteryStatus
+            if ($bStatus) {
+                if ($bStatus.Charging -eq $true) {
+                    $statusStr = "CHARGING"
+                } elseif ($bStatus.Discharging -eq $true) {
+                    if ($null -ne $chargePct -and $chargePct -le 10) { $statusStr = "CRITICAL" }
+                    elseif ($null -ne $chargePct -and $chargePct -le 20) { $statusStr = "LOW" }
+                    else { $statusStr = "DISCHARGING" }
+                } elseif ($bStatus.PowerOnline -eq $true) {
+                    if ($null -ne $chargePct -and $chargePct -ge 99) { $statusStr = "FULLY_CHARGED" }
+                    else { $statusStr = "AC_CONNECTED" }
+                }
             }
 
             $estRunMin = $null
-            if ($bat.EstimatedRunTime -and [int64]$bat.EstimatedRunTime -gt 0 -and [int64]$bat.EstimatedRunTime -lt 100000) {
+            if ($bat -and $bat.EstimatedRunTime -and [int64]$bat.EstimatedRunTime -gt 0 -and [int64]$bat.EstimatedRunTime -lt 100000) {
                 $estRunMin = [int]$bat.EstimatedRunTime
             }
 
@@ -291,7 +468,7 @@ function Collect-HardwareInventory {
                 manufacturer          = $batMfg
                 chemistry             = $chem
                 status                = $statusStr
-                chargePercent         = if ($null -ne $bat.EstimatedChargeRemaining) { [int]$bat.EstimatedChargeRemaining } else { $null }
+                chargePercent         = $chargePct
                 designCapacityMwh     = if ($designCap -gt 0) { $designCap } else { $null }
                 fullChargeCapacityMwh = if ($fullCap -gt 0) { $fullCap } else { $null }
                 healthPercent         = $healthPct
@@ -327,17 +504,36 @@ function Collect-HardwareInventory {
         }
     }
 
-    $diskList = @()
+    $diskList = New-Object System.Collections.Generic.List[object]
     $idx = 0
     foreach ($d in $disks) {
         $sizeGb = if ($d.Size) { [math]::Round($d.Size / 1GB, 0) } else { 0 }
-        $diskList += [ordered]@{
+        $dIdx = if ($null -ne $d.Index) { [int]$d.Index } else { $idx }
+        $resolvedMedia = if ($physMediaByIndex.ContainsKey($dIdx)) {
+            $physMediaByIndex[$dIdx]
+        } elseif ($d.InterfaceType -match "NVMe" -or $d.Model -match "NVMe") {
+            "NVMe SSD"
+        } elseif ($d.MediaType) {
+            $d.MediaType
+        } else {
+            "Fixed Disk"
+        }
+        $diskPartStr = if ($partitionsByDisk.ContainsKey($dIdx) -and $partitionsByDisk[$dIdx].Count -gt 0) {
+            ($partitionsByDisk[$dIdx] | Sort-Object -Unique) -join ", "
+        } else { $null }
+        $diskFreeGb = if ($freeGbByDisk.ContainsKey($dIdx)) {
+            [math]::Round($freeGbByDisk[$dIdx], 1)
+        } elseif ($idx -eq 0 -and $freeDiskGb -gt 0 -and $disks.Count -eq 1) {
+            $freeDiskGb
+        } else { $null }
+        $diskList.Add([ordered]@{
             model        = ($d.Model -as [string]).Trim()
             serialNumber = ($d.SerialNumber -as [string]).Trim()
-            mediaType    = if ($d.InterfaceType -match "NVMe" -or $d.Model -match "NVMe") { "NVMe SSD" } elseif ($d.MediaType) { $d.MediaType } else { "Fixed Disk" }
+            mediaType    = $resolvedMedia
             sizeGb       = $sizeGb
-            freeGb       = if ($idx -eq 0 -and $freeDiskGb -gt 0) { $freeDiskGb } else { $null }
-        }
+            freeGb       = $diskFreeGb
+            partitions   = $diskPartStr
+        })
         $idx++
     }
     if ($totalDiskGb -eq 0 -and $diskList.Count -gt 0) {
@@ -554,12 +750,32 @@ function Get-LocalFileSha256 {
 
 $ScriptSelfPath = $MyInvocation.MyCommand.Path
 $LocalScriptSha256 = Get-LocalFileSha256 -Path $ScriptSelfPath
+$LocalTrayPath = if ($ScriptSelfPath) { Join-Path (Split-Path -Parent $ScriptSelfPath) "ITAssetAgentTray.ps1" } else { "" }
+$LocalTraySha256 = Get-LocalFileSha256 -Path $LocalTrayPath
+$script:DaemonMutex = $null
+$script:DaemonMutexOwned = $false
+
+function Release-DaemonMutex {
+    if ($script:DaemonMutex) {
+        try {
+            if ($script:DaemonMutexOwned) { $script:DaemonMutex.ReleaseMutex() }
+        } catch {}
+        try { $script:DaemonMutex.Dispose() } catch {}
+        $script:DaemonMutex = $null
+        $script:DaemonMutexOwned = $false
+    }
+}
 
 function Invoke-AgentSelfUpdate {
-    param($Config, $State, $UpdateInfo)
+    param(
+        $Config,
+        $State,
+        $UpdateInfo,
+        [bool]$RestartDaemon = $true
+    )
     if (-not $ScriptSelfPath -or -not (Test-Path -LiteralPath $ScriptSelfPath)) { return $false }
     $baseUrl = $Config.BackendBaseUrl.TrimEnd('/')
-    $bundlePath = if ($UpdateInfo.bundleUrl) { $UpdateInfo.bundleUrl } else { "/api/v1/agent/self-update/bundle" }
+    $bundlePath = if ($UpdateInfo -and $UpdateInfo.bundleUrl) { $UpdateInfo.bundleUrl } else { "/api/v1/agent/self-update/bundle" }
     $headers = @{
         "X-Agent-Id"    = $State.agentUid
         "X-Agent-Token" = $State.agentToken
@@ -576,6 +792,22 @@ function Invoke-AgentSelfUpdate {
     $actualSha = Get-BytesSha256 -Bytes $newAgentBytes
     if ($actualSha -ne ($bundle.agentSha256.ToLower())) {
         Write-AgentLog "Loi kiem tra SHA-256 goi cap nhat OTA! Huy bo de dam bao an toan." "ERROR"
+        return $false
+    }
+
+    # Check if already identical (both agent and tray)
+    $trayNeedsUpdate = $false
+    $trayBytes = $null
+    if ($bundle.trayPs1Base64 -and $bundle.traySha256) {
+        $trayBytes = [Convert]::FromBase64String($bundle.trayPs1Base64)
+        if ((Get-BytesSha256 -Bytes $trayBytes) -eq ($bundle.traySha256.ToLower())) {
+            $trayNeedsUpdate = ($LocalTraySha256 -ne $bundle.traySha256.ToLower())
+        } else {
+            $trayBytes = $null
+        }
+    }
+    if ($actualSha -eq $LocalScriptSha256 -and -not $trayNeedsUpdate) {
+        Write-AgentLog "Agent dang chay ban moi nhat (SHA-256 khop), bo qua ghi de."
         return $false
     }
 
@@ -601,13 +833,14 @@ function Invoke-AgentSelfUpdate {
     }
 
     # Optionally update ITAssetAgentTray.ps1 if provided and valid
-    if ($bundle.trayPs1Base64 -and $bundle.traySha256) {
+    if ($trayBytes -and $LocalTrayPath) {
         try {
-            $trayBytes = [Convert]::FromBase64String($bundle.trayPs1Base64)
-            if ((Get-BytesSha256 -Bytes $trayBytes) -eq ($bundle.traySha256.ToLower())) {
-                $trayPath = Join-Path (Split-Path -Parent $ScriptSelfPath) "ITAssetAgentTray.ps1"
-                Set-ItemProperty -LiteralPath $trayPath -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue
-                [IO.File]::WriteAllBytes($trayPath, $trayBytes)
+            $trayText = [System.Text.Encoding]::UTF8.GetString($trayBytes)
+            $trayErrs = $null
+            [System.Management.Automation.Language.Parser]::ParseInput($trayText, [ref]$null, [ref]$trayErrs) | Out-Null
+            if (-not $trayErrs -or $trayErrs.Count -eq 0) {
+                Set-ItemProperty -LiteralPath $LocalTrayPath -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue
+                [IO.File]::WriteAllBytes($LocalTrayPath, $trayBytes)
             }
         } catch {}
     }
@@ -616,15 +849,24 @@ function Invoke-AgentSelfUpdate {
     if ($bundle.version -and (Test-Path -LiteralPath $ConfigPath)) {
         try {
             $cfgObj = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            $cfgObj.AgentVersion = $bundle.version
+            if ($cfgObj.PSObject.Properties.Name -contains "AgentVersion") {
+                $cfgObj.AgentVersion = $bundle.version
+            } else {
+                $cfgObj | Add-Member -NotePropertyName "AgentVersion" -NotePropertyValue $bundle.version -Force
+            }
             $cfgObj | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $ConfigPath -Encoding UTF8
         } catch {}
     }
 
-    Write-AgentLog "Cap nhat OTA thanh cong len v$($bundle.version)! Dang khoi dong lai Agent..."
-    # Spawn detached helper to restart Scheduled Task after this process exits
-    $restartCmd = "Start-Sleep -Seconds 2; try { Start-ScheduledTask -TaskName 'ITAssetManagementAgent' -ErrorAction SilentlyContinue } catch {}"
-    Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"$restartCmd`"" -WindowStyle Hidden | Out-Null
+    if ($RestartDaemon) {
+        Write-AgentLog "Cap nhat OTA thanh cong len v$($bundle.version)! Dang khoi dong phien ban moi..."
+        # Release singleton mutex BEFORE spawning the new daemon so handoff is seamless and never blocked by Task Scheduler IgnoreNew
+        Release-DaemonMutex
+        $spawnArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptSelfPath`" -Mode Daemon -ConfigPath `"$ConfigPath`""
+        Start-Process -FilePath "powershell.exe" -ArgumentList $spawnArgs -WindowStyle Hidden | Out-Null
+    } else {
+        Write-AgentLog "Cap nhat OTA thanh cong len v$($bundle.version) (Mode=Once)."
+    }
     return $true
 }
 
@@ -639,8 +881,9 @@ function Send-Heartbeat {
     $usage = Get-CurrentUsage
     $body = [ordered]@{
         ipAddress      = if ($nic) { $nic.ipAddress } else { $null }
-        agentVersion   = if ($Config.AgentVersion) { $Config.AgentVersion } else { "1.5.0-ps" }
+        agentVersion   = if ($Config.AgentVersion) { $Config.AgentVersion } else { "1.6.0-ps" }
         scriptSha256   = $LocalScriptSha256
+        traySha256     = $LocalTraySha256
         cpuLoadPercent = $usage.cpu
         ramUsedPercent = $usage.ram
     }
@@ -661,25 +904,47 @@ try {
         $inv = Collect-HardwareInventory
         $wasNew = -not (Test-Path $StatePath)
         $state = Ensure-Enrolled -Config $cfg -Inventory $inv
+        $hb = $null
         try {
             Send-Snapshot -Config $cfg -State $state -Inventory $inv -Source $(if ($wasNew) { "INITIAL" } else { "MANUAL" }) | Out-Null
-            Send-Heartbeat -Config $cfg -State $state -Inventory $inv | Out-Null
+            $hb = Send-Heartbeat -Config $cfg -State $state -Inventory $inv
         } catch {
             if ($_.Exception.Message -match "401|Unauthorized" -and $cfg.EnrollmentToken) {
                 Write-AgentLog "Token cu khong hop le (401). Dang xoa state.json va dang ky lai (Re-Enroll)..." "WARN"
                 Remove-Item -Path $StatePath -Force -ErrorAction SilentlyContinue
                 $state = Ensure-Enrolled -Config $cfg -Inventory $inv
                 Send-Snapshot -Config $cfg -State $state -Inventory $inv -Source "INITIAL" | Out-Null
-                Send-Heartbeat -Config $cfg -State $state -Inventory $inv | Out-Null
+                $hb = Send-Heartbeat -Config $cfg -State $state -Inventory $inv
             } else {
                 throw
+            }
+        }
+        if ($hb -and $hb.update -and $hb.update.available -eq $true) {
+            try {
+                Invoke-AgentSelfUpdate -Config $cfg -State $state -UpdateInfo $hb.update -RestartDaemon $false | Out-Null
+            } catch {
+                Write-AgentLog "Cap nhat OTA trong Mode=Once that bai: $($_.Exception.Message)" "WARN"
             }
         }
         Write-AgentLog "Hoan tat dong bo thu cong."
         exit 0
     }
 
-    Write-AgentLog "Khoi dong ITAssetAgent Daemon (Server=$baseUrl)..."
+    # Ensure single active Daemon instance (allows clean handoff during OTA self-update)
+    try {
+        $script:DaemonMutex = New-Object System.Threading.Mutex($false, "Global\ITAssetManagementAgentDaemon")
+        try {
+            $script:DaemonMutexOwned = $script:DaemonMutex.WaitOne(12000, $false)
+        } catch [System.Threading.AbandonedMutexException] {
+            $script:DaemonMutexOwned = $true
+        }
+        if (-not $script:DaemonMutexOwned) {
+            Write-AgentLog "Mot tien trinh ITAssetAgent Daemon khac dang chay -> thoat ban trung lap."
+            exit 0
+        }
+    } catch {}
+
+    Write-AgentLog "Khoi dong ITAssetAgent Daemon v$(if ($cfg.AgentVersion) { $cfg.AgentVersion } else { '1.6.0-ps' }) (Server=$baseUrl)..."
     $heartbeatSec = if ($cfg.HeartbeatIntervalSec) { [int]$cfg.HeartbeatIntervalSec } else { 120 }
     $snapshotSec = if ($cfg.SnapshotIntervalSec) { [int]$cfg.SnapshotIntervalSec } else { 1800 }
     $lastSnapTime = [datetime]::MinValue
@@ -723,10 +988,10 @@ try {
 
             $hb = Send-Heartbeat -Config $cfg -State $state -Inventory $inv
 
-            # OTA Auto-Update: if server has a newer ITAssetAgent.ps1, self-update and restart cleanly
+            # OTA Auto-Update: if server has a newer ITAssetAgent.ps1 / Tray, self-update and restart cleanly
             if ($hb -and $hb.update -and $hb.update.available -eq $true) {
                 try {
-                    $updated = Invoke-AgentSelfUpdate -Config $cfg -State $state -UpdateInfo $hb.update
+                    $updated = Invoke-AgentSelfUpdate -Config $cfg -State $state -UpdateInfo $hb.update -RestartDaemon $true
                     if ($updated) { exit 0 }
                 } catch {
                     Write-AgentLog "Cap nhat OTA that bai (se thu lai o chu ky sau): $($_.Exception.Message)" "WARN"
@@ -736,11 +1001,29 @@ try {
             if ($hb -and $hb.commands) {
                 foreach ($cmd in @($hb.commands)) {
                     $cType = if ($cmd.type) { $cmd.type } else { $cmd.commandType }
-                    if ($cType -eq "SYNC_INVENTORY") {
-                        Write-AgentLog "Nhan lenh SYNC_INVENTORY tu may chu..."
+                    if ($cType -eq "SYNC_INVENTORY" -or $cType -eq "SYNC_SOFTWARE") {
+                        Write-AgentLog "Nhan lenh $cType tu may chu..."
                         $freshInv = Collect-HardwareInventory
                         Send-Snapshot -Config $cfg -State $state -Inventory $freshInv -Source "ON_DEMAND" | Out-Null
                         $lastSnapTime = Get-Date
+                    } elseif ($cType -eq "RELOAD_CONFIG") {
+                        Write-AgentLog "Nhan lenh RELOAD_CONFIG tu may chu..."
+                        try {
+                            $srvCfg = Invoke-ItamApi -Method "GET" -Url "$baseUrl/api/v1/agent/config" -Headers @{
+                                "X-Agent-Id"    = $state.agentUid
+                                "X-Agent-Token" = $state.agentToken
+                            }
+                            if ($srvCfg.heartbeatIntervalSec -ge 30) { $heartbeatSec = [int]$srvCfg.heartbeatIntervalSec }
+                            if ($srvCfg.fullSnapshotIntervalSec -ge 300) { $snapshotSec = [int]$srvCfg.fullSnapshotIntervalSec }
+                        } catch {}
+                    } elseif ($cType -eq "CHECK_UPDATE") {
+                        Write-AgentLog "Nhan lenh CHECK_UPDATE tu may chu..."
+                        try {
+                            $updated = Invoke-AgentSelfUpdate -Config $cfg -State $state -UpdateInfo $hb.update -RestartDaemon $true
+                            if ($updated) { exit 0 }
+                        } catch {
+                            Write-AgentLog "Kiem tra cap nhat OTA that bai: $($_.Exception.Message)" "WARN"
+                        }
                     }
                 }
             }
@@ -760,5 +1043,8 @@ try {
 } catch {
     Write-AgentLog "Loi nghiem trong: $($_.Exception.Message)" "ERROR"
     Save-Status -StateText "ERROR" -BackendUrl "" -LastError $_.Exception.Message
+    Release-DaemonMutex
     exit 1
+} finally {
+    Release-DaemonMutex
 }

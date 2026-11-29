@@ -75,22 +75,27 @@ public class HardwareCollectorService
         snap.TotalRamGb = Math.Round(snap.MemoryModules.Sum(m => m.CapacityGb), 2);
 
         // Disks
-        var diskByIndex = new Dictionary<int, string>();
+        var diskByIndex = new Dictionary<int, (string Model, DiskInfo Info)>();
         QueryWmi("SELECT Index, Model, SerialNumber, MediaType, InterfaceType, Size FROM Win32_DiskDrive", obj =>
         {
             var sizeBytes = Convert.ToDouble(obj["Size"] ?? 0);
             var model = obj["Model"]?.ToString()?.Trim() ?? "Unknown Disk";
-            if (obj["Index"] != null)
-            {
-                diskByIndex[Convert.ToInt32(obj["Index"])] = model;
-            }
-            snap.Disks.Add(new DiskInfo
+            var iface = obj["InterfaceType"]?.ToString()?.Trim() ?? "";
+            var mediaType = (iface.Contains("NVMe", StringComparison.OrdinalIgnoreCase) || model.Contains("NVMe", StringComparison.OrdinalIgnoreCase))
+                ? "NVMe SSD"
+                : obj["MediaType"]?.ToString()?.Trim() ?? iface;
+            var diskInfo = new DiskInfo
             {
                 Model = model,
                 SerialNumber = obj["SerialNumber"]?.ToString()?.Trim(),
-                MediaType = obj["MediaType"]?.ToString()?.Trim() ?? obj["InterfaceType"]?.ToString()?.Trim(),
+                MediaType = string.IsNullOrWhiteSpace(mediaType) ? "Fixed Disk" : mediaType,
                 SizeGb = Math.Round(sizeBytes / (1000d * 1000d * 1000d), 1),
-            });
+            };
+            if (obj["Index"] != null)
+            {
+                diskByIndex[Convert.ToInt32(obj["Index"])] = (model, diskInfo);
+            }
+            snap.Disks.Add(diskInfo);
         });
         snap.TotalDiskGb = Math.Round(snap.Disks.Sum(d => d.SizeGb), 1);
 
@@ -106,7 +111,7 @@ public class HardwareCollectorService
             {
                 var idx = int.Parse(mDisk.Groups[1].Value);
                 var letter = mDrv.Groups[1].Value.ToUpper();
-                var model = diskByIndex.TryGetValue(idx, out var m) ? m : $"Disk #{idx}";
+                var model = diskByIndex.TryGetValue(idx, out var entry) ? entry.Model : $"Disk #{idx}";
                 driveToDisk[letter] = (idx, model);
             }
         });
@@ -139,7 +144,47 @@ public class HardwareCollectorService
                 DiskModel = hasPhys ? phys.Model : null,
             });
         });
+
+        // Fallback to DriveInfo if WMI Win32_LogicalDisk returned empty
+        if (snap.LogicalDrives.Count == 0)
+        {
+            try
+            {
+                foreach (var di in DriveInfo.GetDrives())
+                {
+                    if (di.DriveType != DriveType.Fixed || !di.IsReady || di.TotalSize <= 0) continue;
+                    var letter = di.Name.TrimEnd('\\').ToUpper();
+                    var usedBytes = Math.Max(0L, di.TotalSize - di.AvailableFreeSpace);
+                    var hasPhys = driveToDisk.TryGetValue(letter, out var phys);
+                    snap.LogicalDrives.Add(new LogicalDriveInfo
+                    {
+                        DriveLetter = letter,
+                        VolumeName = di.VolumeLabel,
+                        FileSystem = di.DriveFormat,
+                        TotalGb = Math.Round(di.TotalSize / (1024d * 1024d * 1024d), 1),
+                        UsedGb = Math.Round(usedBytes / (1024d * 1024d * 1024d), 1),
+                        FreeGb = Math.Round(di.AvailableFreeSpace / (1024d * 1024d * 1024d), 1),
+                        UsedPercent = Math.Round((double)usedBytes / di.TotalSize * 100d, 1),
+                        DiskIndex = hasPhys ? phys.Index : null,
+                        DiskModel = hasPhys ? phys.Model : null,
+                    });
+                }
+            }
+            catch { }
+        }
+
         snap.LogicalDrives = snap.LogicalDrives.OrderBy(d => d.DriveLetter).ToList();
+
+        // Populate Partitions & FreeGb on physical disks
+        foreach (var kv in diskByIndex)
+        {
+            var mapped = snap.LogicalDrives.Where(ld => ld.DiskIndex == kv.Key).ToList();
+            if (mapped.Count > 0)
+            {
+                kv.Value.Info.Partitions = string.Join(", ", mapped.Select(m => m.DriveLetter));
+                kv.Value.Info.FreeGb = Math.Round(mapped.Sum(m => m.FreeGb), 1);
+            }
+        }
 
         // Laptop Battery Health & Wear Level (null on desktops)
         snap.Battery = CollectBatteryInfo();
@@ -227,31 +272,33 @@ public class HardwareCollectorService
 
         if (bat == null) return null;
 
+        int designSum = 0;
         try
         {
             using var sStatic = new ManagementObjectSearcher(@"root\wmi", "SELECT DesignedCapacity, ManufactureName, DeviceName FROM BatteryStaticData");
             foreach (ManagementObject o in sStatic.Get())
             {
-                var dCap = Convert.ToInt32(o["DesignedCapacity"] ?? 0);
-                if (dCap > 0) bat.DesignCapacityMwh = dCap;
+                var dCap = Convert.ToInt64(o["DesignedCapacity"] ?? 0);
+                if (dCap > 0 && dCap < int.MaxValue) designSum += (int)dCap;
                 var mfg = o["ManufactureName"]?.ToString()?.Trim();
-                if (!string.IsNullOrEmpty(mfg)) bat.Manufacturer = mfg;
+                if (string.IsNullOrEmpty(bat.Manufacturer) && !string.IsNullOrEmpty(mfg)) bat.Manufacturer = mfg;
                 var devName = o["DeviceName"]?.ToString()?.Trim();
-                if (!string.IsNullOrEmpty(devName)) bat.Name = devName;
-                break;
+                if (!string.IsNullOrEmpty(devName) && bat.Name == "System Battery") bat.Name = devName;
             }
+            if (designSum > 0) bat.DesignCapacityMwh = designSum;
         }
         catch { /* Desktop / WMI unsupported */ }
 
+        int fullSum = 0;
         try
         {
             using var sFull = new ManagementObjectSearcher(@"root\wmi", "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity");
             foreach (ManagementObject o in sFull.Get())
             {
-                var fCap = Convert.ToInt32(o["FullChargedCapacity"] ?? 0);
-                if (fCap > 0) bat.FullChargeCapacityMwh = fCap;
-                break;
+                var fCap = Convert.ToInt64(o["FullChargedCapacity"] ?? 0);
+                if (fCap > 0 && fCap < int.MaxValue) fullSum += (int)fCap;
             }
+            if (fullSum > 0) bat.FullChargeCapacityMwh = fullSum;
         }
         catch { }
 
@@ -261,11 +308,37 @@ public class HardwareCollectorService
             foreach (ManagementObject o in sCycle.Get())
             {
                 var cyc = Convert.ToInt32(o["CycleCount"] ?? 0);
-                if (cyc > 0) bat.CycleCount = cyc;
+                if (cyc > 0) bat.CycleCount = bat.CycleCount.HasValue ? Math.Max(bat.CycleCount.Value, cyc) : cyc;
+            }
+        }
+        catch { }
+
+        try
+        {
+            using var sStatus = new ManagementObjectSearcher(@"root\wmi", "SELECT Charging, Discharging, PowerOnline, RemainingCapacity FROM BatteryStatus");
+            foreach (ManagementObject o in sStatus.Get())
+            {
+                var charging = o["Charging"] is bool ch && ch;
+                var discharging = o["Discharging"] is bool dis && dis;
+                var powerOnline = o["PowerOnline"] is bool po && po;
+                var remCap = Convert.ToInt64(o["RemainingCapacity"] ?? 0);
+                if (bat.ChargePercent == null && remCap > 0 && bat.FullChargeCapacityMwh is > 0)
+                {
+                    bat.ChargePercent = Math.Clamp((int)Math.Round((double)remCap / bat.FullChargeCapacityMwh.Value * 100d), 0, 100);
+                }
+                if (charging) bat.Status = "CHARGING";
+                else if (discharging) bat.Status = bat.ChargePercent <= 10 ? "CRITICAL" : bat.ChargePercent <= 20 ? "LOW" : "DISCHARGING";
+                else if (powerOnline) bat.Status = bat.ChargePercent >= 99 ? "FULLY_CHARGED" : "AC_CONNECTED";
                 break;
             }
         }
         catch { }
+
+        // Fallback to powercfg /batteryreport XML if WMI missed DesignCapacity or FullChargeCapacity
+        if ((bat.DesignCapacityMwh ?? 0) <= 0 || (bat.FullChargeCapacityMwh ?? 0) <= 0)
+        {
+            TryPopulateBatteryFromPowercfg(bat);
+        }
 
         if (bat.DesignCapacityMwh is > 0 && bat.FullChargeCapacityMwh is > 0)
         {
@@ -275,6 +348,44 @@ public class HardwareCollectorService
         }
 
         return bat;
+    }
+
+    private static void TryPopulateBatteryFromPowercfg(BatteryInfo bat)
+    {
+        var xmlPath = Path.Combine(Path.GetTempPath(), $"itam-bat-{Guid.NewGuid():N}.xml");
+        try
+        {
+            using var proc = Process.Start(new ProcessStartInfo
+            {
+                FileName = "powercfg.exe",
+                Arguments = $"/batteryreport /xml /output \"{xmlPath}\"",
+                CreateNoWindow = true,
+                UseShellExecute = false,
+            });
+            proc?.WaitForExit(8000);
+            if (!File.Exists(xmlPath)) return;
+            var doc = System.Xml.Linq.XDocument.Load(xmlPath);
+            var batteries = doc.Descendants().Where(e => e.Name.LocalName == "Battery").ToList();
+            int designSum = 0, fullSum = 0;
+            foreach (var b in batteries)
+            {
+                var dStr = b.Elements().FirstOrDefault(e => e.Name.LocalName == "DesignCapacity")?.Value;
+                var fStr = b.Elements().FirstOrDefault(e => e.Name.LocalName == "FullChargeCapacity")?.Value;
+                var cStr = b.Elements().FirstOrDefault(e => e.Name.LocalName == "CycleCount")?.Value;
+                var mfg = b.Elements().FirstOrDefault(e => e.Name.LocalName == "Manufacturer")?.Value?.Trim();
+                if (int.TryParse(dStr, out var d) && d > 0) designSum += d;
+                if (int.TryParse(fStr, out var f) && f > 0) fullSum += f;
+                if (bat.CycleCount == null && int.TryParse(cStr, out var c) && c > 0) bat.CycleCount = c;
+                if (string.IsNullOrEmpty(bat.Manufacturer) && !string.IsNullOrEmpty(mfg)) bat.Manufacturer = mfg;
+            }
+            if ((bat.DesignCapacityMwh ?? 0) <= 0 && designSum > 0) bat.DesignCapacityMwh = designSum;
+            if ((bat.FullChargeCapacityMwh ?? 0) <= 0 && fullSum > 0) bat.FullChargeCapacityMwh = fullSum;
+        }
+        catch { }
+        finally
+        {
+            try { if (File.Exists(xmlPath)) File.Delete(xmlPath); } catch { }
+        }
     }
 
     private void QueryWmi(string query, Action<ManagementObject> handler)

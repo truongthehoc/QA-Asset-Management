@@ -18,6 +18,10 @@ import {
   HardDrive,
   Battery,
   BatteryCharging,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  Network,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, downloadAuthorizedFile } from '../api/client';
@@ -64,6 +68,7 @@ export const AssetDetailPage: React.FC = () => {
   const { confirm, prompt } = useDialog();
   const [asset, setAsset] = useState<any>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>('overview');
+  const [showRamDetails, setShowRamDetails] = useState(false);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -326,7 +331,7 @@ export const AssetDetailPage: React.FC = () => {
             <ArrowLeft className="w-3.5 h-3.5" /> Quay lại danh sách tài sản
           </Link>
           <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="font-mono text-sm font-bold px-2.5 py-1 rounded bg-slate-900 text-white">
+            <span className="font-mono text-sm font-bold px-2.5 py-1 rounded bg-brand text-white">
               {asset.assetCode}
             </span>
             <h1 className="text-xl font-semibold text-ink-primary">{asset.name}</h1>
@@ -459,298 +464,383 @@ export const AssetDetailPage: React.FC = () => {
       {tab === 'hardware' && (
         <div className="space-y-4">
           <div className="grid lg:grid-cols-2 gap-4">
-            <div className="panel p-5">
-              <div className="flex items-center justify-between border-b border-line pb-2.5 mb-3">
+            <div className="panel overflow-hidden border-emerald-200/80 border-t-2 border-t-emerald-500">
+              <div className="px-5 py-3 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  <h2 className="text-sm font-semibold text-ink-primary">
+                  <h2 className="text-sm font-semibold text-emerald-950">
                     Cấu hình chuẩn (Baseline {activeBaseline ? `v${activeBaseline.version}` : '—'})
                   </h2>
                 </div>
                 {activeBaseline && (
-                  <span className="text-[11px] text-ink-muted">
+                  <span className="text-[11px] text-emerald-800/80">
                     Xác nhận: {formatDate(activeBaseline.confirmedAt)} ({activeBaseline.confirmedBy?.fullName})
                   </span>
                 )}
               </div>
-              {baselineObj ? (
-                <dl className="space-y-2 text-xs">
-                  <div className="flex justify-between gap-4"><dt className="text-ink-muted">CPU</dt><dd className="font-medium text-right">{baselineObj.cpu}</dd></div>
-                  <div className="flex justify-between gap-4"><dt className="text-ink-muted">Tổng RAM</dt><dd className="font-mono font-semibold text-right">{baselineObj.totalRamGb} GB</dd></div>
-                  <div className="flex justify-between gap-4"><dt className="text-ink-muted">Ổ đĩa</dt><dd className="text-right">{(baselineObj.disks || []).join(', ')}</dd></div>
-                  <div className="flex justify-between gap-4"><dt className="text-ink-muted">Mainboard</dt><dd className="text-right">{baselineObj.mainboard || '—'}</dd></div>
-                  <div className="flex justify-between gap-4"><dt className="text-ink-muted">BIOS</dt><dd className="font-mono text-right">{baselineObj.bios || '—'}</dd></div>
-                  <div className="flex justify-between gap-4"><dt className="text-ink-muted">GPU</dt><dd className="text-right">{(baselineObj.gpu || []).join(', ') || '—'}</dd></div>
-                </dl>
-              ) : (
-                <p className="text-xs text-ink-muted">Chưa có dữ liệu Baseline phần cứng cho tài sản này.</p>
-              )}
+              <div className="p-5">
+                {baselineObj ? (
+                  <dl className="space-y-2 text-xs">
+                    <div className="flex justify-between gap-4"><dt className="text-ink-muted">CPU</dt><dd className="font-medium text-right">{baselineObj.cpu}</dd></div>
+                    <div className="flex justify-between gap-4"><dt className="text-ink-muted">Tổng RAM</dt><dd className="font-mono font-semibold text-right">{baselineObj.totalRamGb} GB</dd></div>
+                    <div className="flex justify-between gap-4"><dt className="text-ink-muted">Ổ đĩa</dt><dd className="text-right">{(baselineObj.disks || []).join(', ')}</dd></div>
+                    <div className="flex justify-between gap-4"><dt className="text-ink-muted">Mainboard</dt><dd className="text-right">{baselineObj.mainboard || '—'}</dd></div>
+                    <div className="flex justify-between gap-4"><dt className="text-ink-muted">BIOS</dt><dd className="font-mono text-right">{baselineObj.bios || '—'}</dd></div>
+                    <div className="flex justify-between gap-4"><dt className="text-ink-muted">GPU</dt><dd className="text-right">{(baselineObj.gpu || []).join(', ') || '—'}</dd></div>
+                  </dl>
+                ) : (
+                  <p className="text-xs text-ink-muted">Chưa có dữ liệu Baseline phần cứng cho tài sản này.</p>
+                )}
+              </div>
             </div>
 
-            <div className="panel p-5">
-              <div className="flex items-center justify-between border-b border-line pb-2.5 mb-3">
-                <h2 className="text-sm font-semibold text-ink-primary">Cấu hình thực tế (Snapshot gần nhất)</h2>
-                {latestSnap && <span className="text-[11px] text-ink-muted">Thu thập: {formatDateTime(latestSnap.collectedAt)}</span>}
+            <div className="panel overflow-hidden border-sky-200/80 border-t-2 border-t-brand">
+              <div className="px-5 py-3 bg-sky-50/70 border-b border-sky-100 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-brand" />
+                  <h2 className="text-sm font-semibold text-sky-950">Cấu hình thực tế (Snapshot gần nhất)</h2>
+                </div>
+                {latestSnap && <span className="text-[11px] text-sky-800/80">Thu thập: {formatDateTime(latestSnap.collectedAt)}</span>}
               </div>
-              {latestSnap ? (
-                <dl className="space-y-2 text-xs">
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-ink-muted">CPU</dt>
-                    <dd className="font-medium text-right">
-                      {latestSnap.processors?.map((p: any) => `${p.name} (${p.cores}C/${p.logicalProcessors}T)`).join('; ') || '—'}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-ink-muted">Tổng RAM thực tế</dt>
-                    <dd className={`font-mono font-semibold text-right ${baselineObj && baselineObj.totalRamGb !== latestSnap.totalRamGb ? 'text-orange-700 bg-orange-50 px-1.5 rounded' : ''}`}>
-                      {latestSnap.totalRamGb} GB
-                      {baselineObj && baselineObj.totalRamGb !== latestSnap.totalRamGb && ' (Khác Baseline!)'}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-ink-muted">Mainboard</dt>
-                    <dd className="text-right">{latestSnap.mainboardMfg} {latestSnap.mainboardProduct} ({latestSnap.mainboardSerial || '—'})</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-ink-muted">BIOS</dt>
-                    <dd className="font-mono text-right">{latestSnap.biosMfg} {latestSnap.biosVersion} ({latestSnap.biosReleaseDate || '—'})</dd>
-                  </div>
-                  <div className="flex justify-between gap-4">
-                    <dt className="text-ink-muted">GPU</dt>
-                    <dd className="text-right">{latestSnap.graphics?.map((g: any) => g.name).join(', ') || '—'}</dd>
-                  </div>
-                </dl>
-              ) : (
-                <p className="text-xs text-ink-muted">Chưa có Snapshot từ Windows Agent.</p>
-              )}
+              <div className="p-5">
+                {latestSnap ? (
+                  <dl className="space-y-2 text-xs">
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-muted">CPU</dt>
+                      <dd className="font-medium text-right">
+                        {latestSnap.processors?.map((p: any) => `${p.name} (${p.cores}C/${p.logicalProcessors}T)`).join('; ') || '—'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-muted">Tổng RAM thực tế</dt>
+                      <dd className={`font-mono font-semibold text-right ${baselineObj && baselineObj.totalRamGb !== latestSnap.totalRamGb ? 'text-orange-700 bg-orange-50 px-1.5 rounded' : ''}`}>
+                        {latestSnap.totalRamGb} GB
+                        {baselineObj && baselineObj.totalRamGb !== latestSnap.totalRamGb && ' (Khác Baseline!)'}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-muted">Mainboard</dt>
+                      <dd className="text-right">{latestSnap.mainboardMfg} {latestSnap.mainboardProduct} ({latestSnap.mainboardSerial || '—'})</dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-muted">BIOS</dt>
+                      <dd className="font-mono text-right">{latestSnap.biosMfg} {latestSnap.biosVersion} ({latestSnap.biosReleaseDate || '—'})</dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-ink-muted">GPU</dt>
+                      <dd className="text-right">{latestSnap.graphics?.map((g: any) => g.name).join(', ') || '—'}</dd>
+                    </div>
+                  </dl>
+                ) : (
+                  <p className="text-xs text-ink-muted">Chưa có Snapshot từ Windows Agent.</p>
+                )}
+              </div>
             </div>
           </div>
 
           {latestSnap && (
-            <div className="grid lg:grid-cols-2 gap-4">
-              <div className="panel overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-line text-xs font-semibold">Chi tiết từng thanh RAM ({latestSnap.memoryModules?.length || 0})</div>
-                <table className="w-full text-xs">
-                  <thead><tr><th className="th-cell w-12 text-center">STT</th><th className="th-cell">Khe</th><th className="th-cell">Dung lượng</th><th className="th-cell">Loại / Bus</th><th className="th-cell">Hãng / Serial</th></tr></thead>
-                  <tbody>
-                    {(latestSnap.memoryModules || []).map((m: any, idx: number) => (
-                      <tr key={m.id}>
-                        <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
-                        <td className="td-cell font-mono text-xs">{m.slot || '—'}</td>
-                        <td className="td-cell font-mono font-semibold text-xs">{m.capacityGb} GB</td>
-                        <td className="td-cell text-xs">{m.memoryType || '—'} {m.speedMhz ? `${m.speedMhz} MHz` : ''}</td>
-                        <td className="td-cell text-xs">{m.manufacturer || '—'} <span className="font-mono text-ink-muted">{m.serialNumber || ''}</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="panel overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-line text-xs font-semibold">Ổ đĩa vật lý ({latestSnap.disks?.length || 0})</div>
-                <table className="w-full text-xs">
-                  <thead><tr><th className="th-cell w-12 text-center">STT</th><th className="th-cell">Model</th><th className="th-cell">Loại</th><th className="th-cell">Dung lượng</th><th className="th-cell">Serial</th></tr></thead>
-                  <tbody>
-                    {(latestSnap.disks || []).map((d: any, idx: number) => (
-                      <tr key={d.id}>
-                        <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
-                        <td className="td-cell text-xs font-medium">{d.model}</td>
-                        <td className="td-cell text-xs">{d.mediaType || '—'}</td>
-                        <td className="td-cell font-mono text-xs">{d.sizeGb} GB</td>
-                        <td className="td-cell font-mono text-xs text-ink-muted">{d.serialNumber || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* PHÂN VÙNG Ổ ĐĨA CHI TIẾT (C:, D:, E:, F: ...) */}
-              <div className="panel overflow-hidden lg:col-span-2">
-                <div className="px-4 py-2.5 border-b border-line flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-ink-primary">
-                    <HardDrive className="w-4 h-4 text-brand" />
-                    <span>Phân vùng ổ đĩa chi tiết ({latestSnap.logicalDrives?.length || 0})</span>
-                  </div>
-                  {latestSnap.logicalDrives?.length > 0 && (
-                    <span className="text-[11px] text-ink-muted font-mono">
-                      Tổng trống: {latestSnap.logicalDrives.reduce((s: number, d: any) => s + (Number(d.freeGb) || 0), 0).toFixed(1)} GB /{' '}
-                      {latestSnap.logicalDrives.reduce((s: number, d: any) => s + (Number(d.totalGb) || 0), 0).toFixed(1)} GB
-                    </span>
-                  )}
-                </div>
-                {latestSnap.logicalDrives && latestSnap.logicalDrives.length > 0 ? (
-                  <div className="p-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {latestSnap.logicalDrives.map((drv: any) => {
-                      const pct = Math.min(100, Math.max(0, Number(drv.usedPercent) || 0));
-                      const isCritical = pct >= 90;
-                      const isWarning = pct >= 75 && pct < 90;
-                      const barColor = isCritical ? 'bg-red-500' : isWarning ? 'bg-amber-500' : 'bg-brand';
-                      const pctTextColor = isCritical ? 'text-red-600' : isWarning ? 'text-amber-600' : 'text-brand';
-                      return (
-                        <div key={drv.driveLetter} className="rounded-lg border border-line bg-surface-subtle/40 p-3 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="inline-flex items-center justify-center px-2 py-0.5 rounded bg-brand/10 text-brand font-mono font-bold text-xs">
-                                {drv.driveLetter}
-                              </span>
-                              <span className="text-xs font-medium text-ink-primary truncate">
-                                {drv.volumeName || 'Local Disk'}
-                              </span>
-                              {drv.fileSystem && (
-                                <span className="text-[10px] font-mono text-ink-muted bg-white border border-line px-1.5 py-0.5 rounded">
-                                  {drv.fileSystem}
-                                </span>
-                              )}
-                            </div>
-                            <span className={`text-xs font-mono font-bold tabular-nums ${pctTextColor}`}>
-                              {pct.toFixed(1)}%
-                            </span>
-                          </div>
-                          <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
-                            <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${pct}%` }} />
-                          </div>
-                          <div className="flex items-center justify-between text-[11px] text-ink-muted font-mono tabular-nums">
-                            <span>Đã dùng: <strong className="text-ink-primary">{drv.usedGb} GB</strong></span>
-                            <span>Trống: <strong className={isCritical ? 'text-red-600' : 'text-emerald-700'}>{drv.freeGb} GB</strong> / {drv.totalGb} GB</span>
-                          </div>
-                          {(drv.diskModel || drv.diskIndex != null) && (
-                            <div className="pt-1.5 border-t border-line/70 flex items-center gap-1.5 text-[11px] text-ink-muted truncate" title={drv.diskModel || `Disk #${drv.diskIndex}`}>
-                              <HardDrive className="w-3 h-3 shrink-0 text-brand/80" />
-                              <span className="font-mono font-semibold text-ink-secondary shrink-0">
-                                {drv.diskIndex != null ? `Disk ${drv.diskIndex}` : 'Ổ vật lý'}:
-                              </span>
-                              <span className="truncate">{drv.diskModel || '—'}</span>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="px-4 py-5 text-xs text-ink-muted">
-                    Chưa có dữ liệu chi tiết từng phân vùng (C:, D:, E:...). Cập nhật Windows Agent phiên bản mới để tự động thu thập dung lượng đã dùng và còn trống của từng ổ đĩa.
-                  </div>
-                )}
-              </div>
-
-              {/* TÌNH TRẠNG PIN LAPTOP (CHỈ HIỂN THỊ KHI THIẾT BỊ CÓ PIN) */}
-              {latestSnap.battery && (
-                <div className="panel overflow-hidden lg:col-span-2">
+            <div className="space-y-4">
+              {/* HÀNG 1: THÔNG TIN RAM (TRÁI) & Ổ ĐĨA VẬT LÝ (PHẢI) — CÂN BẰNG CHIỀU CAO THEO HÀNG */}
+              <div className="grid lg:grid-cols-2 gap-4 items-stretch">
+                <div className="panel overflow-hidden flex flex-col h-full border-indigo-200/80 border-t-2 border-t-indigo-500">
                   {(() => {
-                    const bat = latestSnap.battery;
-                    const wear = bat.wearLevelPercent != null ? Number(bat.wearLevelPercent) : null;
-                    const health = bat.healthPercent != null ? Number(bat.healthPercent) : null;
-                    const charge = bat.chargePercent != null ? Number(bat.chargePercent) : null;
-
-                    const statusLabels: Record<string, { label: string; tone: string }> = {
-                      CHARGING: { label: 'Đang sạc', tone: 'bg-sky-50 text-sky-700 border-sky-200' },
-                      AC_CONNECTED: { label: 'Đang cắm nguồn (AC)', tone: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-                      FULLY_CHARGED: { label: 'Pin đầy', tone: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-                      DISCHARGING: { label: 'Đang dùng pin', tone: 'bg-amber-50 text-amber-700 border-amber-200' },
-                      LOW: { label: 'Pin yếu', tone: 'bg-orange-50 text-orange-700 border-orange-200' },
-                      CRITICAL: { label: 'Pin rất yếu', tone: 'bg-red-50 text-red-700 border-red-200' },
-                    };
-                    const st = statusLabels[bat.status || ''] || { label: bat.status || 'Không rõ', tone: 'bg-slate-100 text-slate-700 border-slate-200' };
-
-                    let wearBadge = { label: 'Chưa xác định', tone: 'bg-slate-100 text-slate-600' };
-                    let wearColor = 'text-ink-primary';
-                    if (wear !== null) {
-                      if (wear < 15) {
-                        wearBadge = { label: 'Pin tốt', tone: 'bg-emerald-100 text-emerald-800' };
-                        wearColor = 'text-emerald-700';
-                      } else if (wear < 30) {
-                        wearBadge = { label: 'Bình thường', tone: 'bg-sky-100 text-sky-800' };
-                        wearColor = 'text-brand';
-                      } else if (wear < 50) {
-                        wearBadge = { label: 'Bắt đầu chai', tone: 'bg-amber-100 text-amber-800' };
-                        wearColor = 'text-amber-700';
-                      } else {
-                        wearBadge = { label: 'Chai nặng — nên thay', tone: 'bg-red-100 text-red-800' };
-                        wearColor = 'text-red-600';
-                      }
-                    }
-
-                    const isCharging = bat.status === 'CHARGING' || bat.status === 'AC_CONNECTED' || bat.status === 'FULLY_CHARGED';
-
+                    const mods: any[] = latestSnap.memoryModules || [];
+                    const totalRam = latestSnap.totalRamGb ?? mods.reduce((s, m) => s + (Number(m.capacityGb) || 0), 0);
+                    const types = Array.from(new Set(mods.map((m) => m.memoryType).filter(Boolean)));
+                    const speeds = Array.from(new Set(mods.map((m) => (m.speedMhz ? `${m.speedMhz} MHz` : null)).filter(Boolean)));
                     return (
                       <>
-                        <div className="px-4 py-2.5 border-b border-line flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-ink-primary">
-                            {isCharging ? <BatteryCharging className="w-4 h-4 text-emerald-600" /> : <Battery className="w-4 h-4 text-brand" />}
-                            <span>Tình trạng Pin Laptop</span>
-                            <span className="text-ink-muted font-normal">
-                              • {bat.name || 'System Battery'}
-                              {bat.manufacturer ? ` (${bat.manufacturer})` : ''}
-                              {bat.chemistry ? ` • ${bat.chemistry}` : ''}
-                            </span>
+                        <div className="px-4 py-2.5 bg-indigo-50/70 border-b border-indigo-100 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-950">
+                            <Cpu className="w-4 h-4 text-indigo-600" />
+                            <span>Thông tin RAM</span>
                           </div>
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border ${st.tone}`}>
-                            {st.label}
-                          </span>
+                          {mods.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowRamDetails((v) => !v)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:underline"
+                            >
+                              {showRamDetails ? (
+                                <>
+                                  Thu gọn <ChevronUp className="w-3.5 h-3.5" />
+                                </>
+                              ) : (
+                                <>
+                                  Xem chi tiết ({mods.length} thanh) <ChevronDown className="w-3.5 h-3.5" />
+                                </>
+                              )}
+                            </button>
+                          )}
                         </div>
-                        <div className="p-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
-                          <div className="rounded-lg border border-line bg-surface-subtle/40 p-3">
-                            <div className="text-[11px] text-ink-muted mb-1">Mức pin hiện tại</div>
-                            <div className="text-xl font-bold font-mono text-ink-primary tabular-nums">
-                              {charge !== null ? `${charge}%` : '—'}
-                            </div>
-                            {charge !== null && (
-                              <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden mt-2">
-                                <div
-                                  className={`h-full rounded-full ${charge <= 20 ? 'bg-red-500' : charge <= 50 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                                  style={{ width: `${Math.min(100, Math.max(0, charge))}%` }}
-                                />
-                              </div>
-                            )}
-                            {bat.estimatedRunTimeMin && (
-                              <div className="text-[11px] text-ink-muted mt-1.5">
-                                Ước tính còn ~{Math.floor(bat.estimatedRunTimeMin / 60)}g {bat.estimatedRunTimeMin % 60}p
+                        <div className="p-4 grid grid-cols-2 gap-3">
+                          <div className="rounded-lg border border-indigo-100 bg-indigo-50/30 p-3">
+                            <div className="text-[11px] text-ink-muted mb-1">Dung lượng tổng</div>
+                            <div className="text-xl font-bold font-mono text-indigo-700 tabular-nums">{totalRam} GB</div>
+                            {(types.length > 0 || speeds.length > 0) && (
+                              <div className="text-[11px] text-ink-muted mt-1 truncate">
+                                {[types.join('/'), speeds.join('/')].filter(Boolean).join(' • ')}
                               </div>
                             )}
                           </div>
-
-                          <div className="rounded-lg border border-line bg-surface-subtle/40 p-3">
-                            <div className="text-[11px] text-ink-muted mb-1">Độ chai pin (Wear Level)</div>
-                            <div className={`text-xl font-bold font-mono tabular-nums ${wearColor}`}>
-                              {wear !== null ? `${wear.toFixed(1)}%` : '—'}
-                            </div>
-                            <div className="mt-2">
-                              <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${wearBadge.tone}`}>
-                                {wearBadge.label}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="rounded-lg border border-line bg-surface-subtle/40 p-3">
-                            <div className="text-[11px] text-ink-muted mb-1">Sức khỏe / Dung lượng sạc đầy</div>
-                            <div className="text-xl font-bold font-mono text-brand tabular-nums">
-                              {health !== null ? `${health.toFixed(1)}%` : '—'}
-                            </div>
-                            <div className="text-[11px] text-ink-muted font-mono mt-1.5 tabular-nums">
-                              {bat.fullChargeCapacityMwh && bat.designCapacityMwh
-                                ? `${Number(bat.fullChargeCapacityMwh).toLocaleString('vi-VN')} / ${Number(bat.designCapacityMwh).toLocaleString('vi-VN')} mWh`
-                                : 'Không hỗ trợ đọc mWh'}
-                            </div>
-                          </div>
-
-                          <div className="rounded-lg border border-line bg-surface-subtle/40 p-3">
-                            <div className="text-[11px] text-ink-muted mb-1">Số chu kỳ sạc (Cycle Count)</div>
+                          <div className="rounded-lg border border-indigo-100 bg-indigo-50/30 p-3">
+                            <div className="text-[11px] text-ink-muted mb-1">Số thanh RAM</div>
                             <div className="text-xl font-bold font-mono text-ink-primary tabular-nums">
-                              {bat.cycleCount != null ? `${bat.cycleCount} lần` : '—'}
+                              {mods.length} thanh
                             </div>
-                            <div className="text-[11px] text-ink-muted mt-1.5">
-                              {bat.cycleCount != null ? 'Ghi nhận từ ACPI/WMI' : 'Phần cứng không báo chu kỳ'}
+                            <div className="text-[11px] text-ink-muted mt-1">
+                              {mods.length > 0 ? 'Bấm "Xem chi tiết" để xem từng khe' : 'Chưa có thông tin từng khe'}
                             </div>
                           </div>
                         </div>
+                        {showRamDetails && mods.length > 0 && (
+                          <div className="border-t border-line overflow-x-auto">
+                            <table className="w-full text-xs">
+                              <thead>
+                                <tr>
+                                  <th className="th-cell w-12 text-center">STT</th>
+                                  <th className="th-cell">Khe</th>
+                                  <th className="th-cell">Dung lượng</th>
+                                  <th className="th-cell">Loại / Bus</th>
+                                  <th className="th-cell">Hãng / Serial</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {mods.map((m: any, idx: number) => (
+                                  <tr key={m.id}>
+                                    <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
+                                    <td className="td-cell font-mono text-xs">{m.slot || '—'}</td>
+                                    <td className="td-cell font-mono font-semibold text-xs">{m.capacityGb} GB</td>
+                                    <td className="td-cell text-xs">{m.memoryType || '—'} {m.speedMhz ? `${m.speedMhz} MHz` : ''}</td>
+                                    <td className="td-cell text-xs">{m.manufacturer || '—'} <span className="font-mono text-ink-muted">{m.serialNumber || ''}</span></td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
                       </>
                     );
                   })()}
                 </div>
-              )}
 
-              <div className="panel overflow-hidden lg:col-span-2">
-                <div className="px-4 py-2.5 border-b border-line text-xs font-semibold">Card mạng & Màn hình</div>
+                <div className="panel overflow-hidden flex flex-col h-full border-teal-200/80 border-t-2 border-t-teal-600">
+                  <div className="px-4 py-2.5 bg-teal-50/70 border-b border-teal-100 flex items-center gap-2 text-xs font-semibold text-teal-950">
+                    <HardDrive className="w-4 h-4 text-teal-600" />
+                    <span>Ổ đĩa vật lý ({latestSnap.disks?.length || 0})</span>
+                  </div>
+                  <div className="overflow-x-auto flex-1">
+                    <table className="w-full text-xs">
+                      <thead><tr><th className="th-cell w-12 text-center">STT</th><th className="th-cell">Model</th><th className="th-cell">Loại</th><th className="th-cell">Dung lượng</th><th className="th-cell">Serial</th></tr></thead>
+                      <tbody>
+                        {(latestSnap.disks || []).map((d: any, idx: number) => (
+                          <tr key={d.id}>
+                            <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
+                            <td className="td-cell text-xs font-medium">{d.model}</td>
+                            <td className="td-cell text-xs">{d.mediaType || '—'}</td>
+                            <td className="td-cell font-mono text-xs">{d.sizeGb} GB</td>
+                            <td className="td-cell font-mono text-xs text-ink-muted">{d.serialNumber || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              {/* HÀNG 2: TÌNH TRẠNG PIN (TRÁI, NẾU CÓ) & PHÂN VÙNG Ổ ĐĨA CHI TIẾT (PHẢI) — CÂN BẰNG CHIỀU CAO THEO HÀNG */}
+              <div className="grid lg:grid-cols-2 gap-4 items-stretch">
+                {latestSnap.battery && (
+                  <div className="panel overflow-hidden flex flex-col h-full border-amber-200/80 border-t-2 border-t-amber-500">
+                    {(() => {
+                      const bat = latestSnap.battery;
+                      const wear = bat.wearLevelPercent != null ? Number(bat.wearLevelPercent) : null;
+                      const health = bat.healthPercent != null ? Number(bat.healthPercent) : null;
+                      const charge = bat.chargePercent != null ? Number(bat.chargePercent) : null;
+
+                      const statusLabels: Record<string, { label: string; tone: string }> = {
+                        CHARGING: { label: 'Đang sạc', tone: 'bg-sky-50 text-sky-700 border-sky-200' },
+                        AC_CONNECTED: { label: 'Đang cắm nguồn (AC)', tone: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+                        FULLY_CHARGED: { label: 'Pin đầy', tone: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+                        DISCHARGING: { label: 'Đang dùng pin', tone: 'bg-amber-50 text-amber-700 border-amber-200' },
+                        LOW: { label: 'Pin yếu', tone: 'bg-orange-50 text-orange-700 border-orange-200' },
+                        CRITICAL: { label: 'Pin rất yếu', tone: 'bg-red-50 text-red-700 border-red-200' },
+                      };
+                      const st = statusLabels[bat.status || ''] || { label: bat.status || 'Không rõ', tone: 'bg-slate-100 text-slate-700 border-slate-200' };
+
+                      let wearBadge = { label: 'Chưa xác định', tone: 'bg-slate-100 text-slate-600' };
+                      let wearColor = 'text-ink-primary';
+                      if (wear !== null) {
+                        if (wear < 15) {
+                          wearBadge = { label: 'Pin tốt', tone: 'bg-emerald-100 text-emerald-800' };
+                          wearColor = 'text-emerald-700';
+                        } else if (wear < 30) {
+                          wearBadge = { label: 'Bình thường', tone: 'bg-sky-100 text-sky-800' };
+                          wearColor = 'text-brand';
+                        } else if (wear < 50) {
+                          wearBadge = { label: 'Bắt đầu chai', tone: 'bg-amber-100 text-amber-800' };
+                          wearColor = 'text-amber-700';
+                        } else {
+                          wearBadge = { label: 'Chai nặng — nên thay', tone: 'bg-red-100 text-red-800' };
+                          wearColor = 'text-red-600';
+                        }
+                      }
+
+                      const isCharging = bat.status === 'CHARGING' || bat.status === 'AC_CONNECTED' || bat.status === 'FULLY_CHARGED';
+                      const validRunTime = bat.estimatedRunTimeMin && Number(bat.estimatedRunTimeMin) > 0 && Number(bat.estimatedRunTimeMin) < 1440;
+
+                      return (
+                        <>
+                          <div className="px-4 py-2.5 bg-amber-50/70 border-b border-amber-100 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs font-semibold text-amber-950 min-w-0">
+                              {isCharging ? <BatteryCharging className="w-4 h-4 text-emerald-600 shrink-0" /> : <Battery className="w-4 h-4 text-amber-600 shrink-0" />}
+                              <span className="shrink-0">Tình trạng Pin Laptop</span>
+                              <span className="text-ink-muted font-normal truncate">
+                                • {bat.name || 'System Battery'}
+                                {bat.manufacturer ? ` (${bat.manufacturer})` : ''}
+                                {bat.chemistry ? ` • ${bat.chemistry}` : ''}
+                              </span>
+                            </div>
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border shrink-0 ${st.tone}`}>
+                              {st.label}
+                            </span>
+                          </div>
+                          <div className="p-4 grid grid-cols-2 gap-3 flex-1 content-start">
+                            <div className="rounded-lg border border-line bg-surface-subtle/40 p-3">
+                              <div className="text-[11px] text-ink-muted mb-1">Mức pin hiện tại</div>
+                              <div className="text-xl font-bold font-mono text-ink-primary tabular-nums">
+                                {charge !== null ? `${charge}%` : '—'}
+                              </div>
+                              {charge !== null && (
+                                <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden mt-2">
+                                  <div
+                                    className={`h-full rounded-full ${charge <= 20 ? 'bg-red-500' : charge <= 50 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                    style={{ width: `${Math.min(100, Math.max(0, charge))}%` }}
+                                  />
+                                </div>
+                              )}
+                              {validRunTime && (
+                                <div className="text-[11px] text-ink-muted mt-1.5">
+                                  Ước tính còn ~{Math.floor(bat.estimatedRunTimeMin / 60)}g {bat.estimatedRunTimeMin % 60}p
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="rounded-lg border border-line bg-surface-subtle/40 p-3">
+                              <div className="text-[11px] text-ink-muted mb-1">Độ chai pin (Wear Level)</div>
+                              <div className={`text-xl font-bold font-mono tabular-nums ${wearColor}`}>
+                                {wear !== null ? `${wear.toFixed(1)}%` : '—'}
+                              </div>
+                              <div className="mt-2">
+                                <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${wearBadge.tone}`}>
+                                  {wearBadge.label}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="rounded-lg border border-line bg-surface-subtle/40 p-3">
+                              <div className="text-[11px] text-ink-muted mb-1">Sức khỏe / Dung lượng sạc đầy</div>
+                              <div className="text-xl font-bold font-mono text-brand tabular-nums">
+                                {health !== null ? `${health.toFixed(1)}%` : '—'}
+                              </div>
+                              <div className="text-[11px] text-ink-muted font-mono mt-1.5 tabular-nums">
+                                {bat.fullChargeCapacityMwh && bat.designCapacityMwh
+                                  ? `${Number(bat.fullChargeCapacityMwh).toLocaleString('vi-VN')} / ${Number(bat.designCapacityMwh).toLocaleString('vi-VN')} mWh`
+                                  : 'Không hỗ trợ đọc mWh'}
+                              </div>
+                            </div>
+
+                            <div className="rounded-lg border border-line bg-surface-subtle/40 p-3">
+                              <div className="text-[11px] text-ink-muted mb-1">Số chu kỳ sạc (Cycle Count)</div>
+                              <div className="text-xl font-bold font-mono text-ink-primary tabular-nums">
+                                {bat.cycleCount != null ? `${bat.cycleCount} lần` : '—'}
+                              </div>
+                              <div className="text-[11px] text-ink-muted mt-1.5">
+                                {bat.cycleCount != null ? 'Ghi nhận từ ACPI/WMI' : 'Phần cứng không báo chu kỳ'}
+                              </div>
+                            </div>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* PHÂN VÙNG Ổ ĐĨA CHI TIẾT (C:, D:, E:, F: ...) */}
+                <div className={`panel overflow-hidden flex flex-col h-full border-cyan-200/80 border-t-2 border-t-cyan-600 ${latestSnap.battery ? '' : 'lg:col-span-2'}`}>
+                  <div className="px-4 py-2.5 bg-cyan-50/70 border-b border-cyan-100 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-cyan-950">
+                      <HardDrive className="w-4 h-4 text-cyan-700" />
+                      <span>Phân vùng ổ đĩa chi tiết ({latestSnap.logicalDrives?.length || 0})</span>
+                    </div>
+                    {latestSnap.logicalDrives?.length > 0 && (
+                      <span className="text-[11px] text-cyan-900/80 font-mono">
+                        Tổng trống: {latestSnap.logicalDrives.reduce((s: number, d: any) => s + (Number(d.freeGb) || 0), 0).toFixed(1)} GB /{' '}
+                        {latestSnap.logicalDrives.reduce((s: number, d: any) => s + (Number(d.totalGb) || 0), 0).toFixed(1)} GB
+                      </span>
+                    )}
+                  </div>
+                  {latestSnap.logicalDrives && latestSnap.logicalDrives.length > 0 ? (
+                    <div className={`p-4 grid gap-3 flex-1 content-start ${latestSnap.battery ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'}`}>
+                      {latestSnap.logicalDrives.map((drv: any) => {
+                        const pct = Math.min(100, Math.max(0, Number(drv.usedPercent) || 0));
+                        const isCritical = pct >= 90;
+                        const isWarning = pct >= 75 && pct < 90;
+                        const barColor = isCritical ? 'bg-red-500' : isWarning ? 'bg-amber-500' : 'bg-brand';
+                        const pctTextColor = isCritical ? 'text-red-600' : isWarning ? 'text-amber-600' : 'text-brand';
+                        return (
+                          <div key={drv.driveLetter} className="rounded-lg border border-line bg-surface-subtle/40 p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="inline-flex items-center justify-center px-2 py-0.5 rounded bg-brand/10 text-brand font-mono font-bold text-xs">
+                                  {drv.driveLetter}
+                                </span>
+                                <span className="text-xs font-medium text-ink-primary truncate">
+                                  {drv.volumeName || 'Local Disk'}
+                                </span>
+                                {drv.fileSystem && (
+                                  <span className="text-[10px] font-mono text-ink-muted bg-white border border-line px-1.5 py-0.5 rounded">
+                                    {drv.fileSystem}
+                                  </span>
+                                )}
+                              </div>
+                              <span className={`text-xs font-mono font-bold tabular-nums ${pctTextColor}`}>
+                                {pct.toFixed(1)}%
+                              </span>
+                            </div>
+                            <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                              <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${pct}%` }} />
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-ink-muted font-mono tabular-nums">
+                              <span>Đã dùng: <strong className="text-ink-primary">{drv.usedGb} GB</strong></span>
+                              <span>Trống: <strong className={isCritical ? 'text-red-600' : 'text-emerald-700'}>{drv.freeGb} GB</strong> / {drv.totalGb} GB</span>
+                            </div>
+                            {(drv.diskModel || drv.diskIndex != null) && (
+                              <div className="pt-1.5 border-t border-line/70 flex items-center gap-1.5 text-[11px] text-ink-muted truncate" title={drv.diskModel || `Disk #${drv.diskIndex}`}>
+                                <HardDrive className="w-3 h-3 shrink-0 text-brand/80" />
+                                <span className="font-mono font-semibold text-ink-secondary shrink-0">
+                                  {drv.diskIndex != null ? `Disk ${drv.diskIndex}` : 'Ổ vật lý'}:
+                                </span>
+                                <span className="truncate">{drv.diskModel || '—'}</span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="px-4 py-5 text-xs text-ink-muted">
+                      Chưa có dữ liệu chi tiết từng phân vùng (C:, D:, E:...). Cập nhật Windows Agent phiên bản mới để tự động thu thập dung lượng đã dùng và còn trống của từng ổ đĩa.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="panel overflow-hidden border-slate-300/80 border-t-2 border-t-slate-600">
+                <div className="px-4 py-2.5 bg-slate-100/80 border-b border-slate-200 flex items-center gap-2 text-xs font-semibold text-slate-800">
+                  <Network className="w-4 h-4 text-slate-600" />
+                  <span>Card mạng & Màn hình</span>
+                </div>
                 <table className="w-full text-xs">
                   <thead><tr><th className="th-cell w-12 text-center">STT</th><th className="th-cell">Adapter</th><th className="th-cell">MAC</th><th className="th-cell">IP</th><th className="th-cell">Tốc độ / Trạng thái</th></tr></thead>
                   <tbody>
@@ -979,7 +1069,8 @@ export const AssetDetailPage: React.FC = () => {
               <div><span className="text-xs text-ink-muted block">Số hóa đơn</span><span className="font-mono">{asset.purchase.invoiceNumber || '—'}</span></div>
               <div><span className="text-xs text-ink-muted block">Giá mua</span><span className="font-semibold text-brand tabular-nums">{formatVnd(asset.purchase.purchasePrice)}</span></div>
               <div><span className="text-xs text-ink-muted block">Nguồn kinh phí</span><span>{asset.purchase.fundingSource || '—'}</span></div>
-              <div><span className="text-xs text-ink-muted block">Ngày mua / Đưa vào sử dụng</span><span>{formatDate(asset.purchase.purchaseDate)} / {formatDate(asset.purchase.inUseDate)}</span></div>
+              <div><span className="text-xs text-ink-muted block">Ngày mua</span><span>{formatDate(asset.purchase.purchaseDate)}</span></div>
+              <div><span className="text-xs text-ink-muted block">Ngày đưa vào sử dụng</span><span>{formatDate(asset.purchase.inUseDate)}</span></div>
               <div><span className="text-xs text-ink-muted block">Bắt đầu bảo hành</span><span>{formatDate(asset.purchase.warrantyStartDate)}</span></div>
               <div><span className="text-xs text-ink-muted block">Kết thúc bảo hành</span><span className="font-medium">{formatDate(asset.purchase.warrantyEndDate)}</span></div>
               {asset.purchase.notes && (

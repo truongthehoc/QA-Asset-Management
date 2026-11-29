@@ -35,6 +35,7 @@ services:
       CORS_ORIGIN: http://localhost:5173
     volumes:
       - ./backend:/app
+      - ./agent:/agent:ro
       - uploaded_files:/app/storage/uploads
     ports:
       - '3001:3001'

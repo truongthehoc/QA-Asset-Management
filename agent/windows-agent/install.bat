@@ -43,7 +43,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"C:\Program Files\ITAssetAgent\ITAssetAgent.ps1\" -Mode Daemon -ConfigPath \"C:\ProgramData\ITAssetAgent\config.json\"';" ^
   "$trigger = New-ScheduledTaskTrigger -AtStartup;" ^
   "$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest;" ^
-  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero);" ^
+  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances Parallel -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero);" ^
   "Register-ScheduledTask -TaskName 'ITAssetManagementAgent' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null;" ^
   "Start-ScheduledTask -TaskName 'ITAssetManagementAgent'"
 

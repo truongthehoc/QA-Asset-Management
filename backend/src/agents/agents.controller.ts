@@ -140,6 +140,18 @@ export class AgentsAdminController {
     return this.agentsService.listVersions();
   }
 
+  @Get('ota-info')
+  @RequirePermissions('discovery.read')
+  getOtaInfo() {
+    return this.agentsService.getOtaInfo();
+  }
+
+  @Post('trigger-update-all')
+  @RequirePermissions('admin.settings')
+  triggerUpdateAll(@CurrentUser() user: AuthUser) {
+    return this.agentsService.triggerUpdateAll(user.fullName);
+  }
+
   @Post('versions')
   @RequirePermissions('admin.settings')
   createVersion(@Body() body: any) {
@@ -155,6 +167,7 @@ export class AgentsAdminController {
     const { filename, content } = await this.agentsService.buildOneClickInstaller(body || {});
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
     return res.send(content);
   }
 }
