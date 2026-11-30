@@ -11,6 +11,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthUser, buildAssetScopeWhere } from '../auth/guards';
+import { computeAgentStatus } from '../agents/agents.service';
 
 const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
@@ -127,38 +128,51 @@ export class AssetsService {
 
     const where = filters.length > 0 ? { AND: filters } : {};
 
-    const assets = await this.prisma.asset.findMany({
-      where,
-      include: {
-        category: true,
-        assetType: true,
-        managingDepartment: true,
-        usingDepartment: true,
-        assignedEmployee: { select: { id: true, code: true, fullName: true, title: true } },
-        location: true,
-        purchase: { include: { supplier: true } },
-        agents: {
-          select: {
-            id: true,
-            agentUid: true,
-            status: true,
-            agentVersion: true,
-            lastHeartbeatAt: true,
-            lastIpAddress: true,
+    const [assets, thresholdSetting] = await Promise.all([
+      this.prisma.asset.findMany({
+        where,
+        include: {
+          category: true,
+          assetType: true,
+          managingDepartment: true,
+          usingDepartment: true,
+          assignedEmployee: { select: { id: true, code: true, fullName: true, title: true } },
+          location: true,
+          purchase: { include: { supplier: true } },
+          agents: {
+            orderBy: { lastHeartbeatAt: 'desc' },
+            select: {
+              id: true,
+              agentUid: true,
+              status: true,
+              agentVersion: true,
+              lastHeartbeatAt: true,
+              lastIpAddress: true,
+            },
+          },
+          _count: {
+            select: {
+              documents: true,
+              deviceChanges: { where: { status: 'PENDING' } },
+              alerts: { where: { status: { in: ['NEW', 'ACKNOWLEDGED', 'IN_PROGRESS'] } } },
+            },
           },
         },
-        _count: {
-          select: {
-            documents: true,
-            deviceChanges: { where: { status: 'PENDING' } },
-            alerts: { where: { status: { in: ['NEW', 'ACKNOWLEDGED', 'IN_PROGRESS'] } } },
-          },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.systemSetting.findUnique({ where: { key: 'agent.offline_threshold_min' } }),
+    ]);
 
-    return assets;
+    const offlineMin = Number(thresholdSetting?.value) || 15;
+    const cutoff = Date.now() - offlineMin * 60_000;
+
+    return assets.map((asset) => ({
+      ...asset,
+      agents: asset.agents.map((ag) => ({
+        ...ag,
+        computedStatus: computeAgentStatus(ag, cutoff),
+      })),
+    }));
   }
 
   async findOne(id: string) {
@@ -192,6 +206,7 @@ export class AssetsService {
         },
         auditLogs: { orderBy: { createdAt: 'desc' }, take: 100 },
         agents: {
+          orderBy: { lastHeartbeatAt: 'desc' },
           include: {
             snapshots: {
               orderBy: { collectedAt: 'desc' },
@@ -243,9 +258,16 @@ export class AssetsService {
     });
     if (!asset) throw new NotFoundException('Không tìm thấy tài sản.');
 
-    // Parse extra telemetry (logicalDrives, battery) from latest snapshot's rawPayloadJson
+    // Compute dynamic ONLINE/OFFLINE status & parse extra telemetry (logicalDrives, battery)
     if (Array.isArray(asset.agents)) {
+      const thresholdSetting = await this.prisma.systemSetting.findUnique({
+        where: { key: 'agent.offline_threshold_min' },
+      });
+      const offlineMin = Number(thresholdSetting?.value) || 15;
+      const cutoff = Date.now() - offlineMin * 60_000;
+
       for (const ag of asset.agents as any[]) {
+        ag.computedStatus = computeAgentStatus(ag, cutoff);
         if (Array.isArray(ag.snapshots)) {
           for (const snap of ag.snapshots) {
             let logicalDrives: any[] = [];

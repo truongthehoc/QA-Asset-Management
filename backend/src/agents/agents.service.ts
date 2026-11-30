@@ -11,16 +11,60 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 
 const ALLOWED_AGENT_COMMANDS = ['SYNC_INVENTORY', 'SYNC_SOFTWARE', 'RELOAD_CONFIG', 'CHECK_UPDATE'];
-const INVALID_IDS = new Set([
+const INVALID_IDS_LOWER = new Set([
   '',
   '00000000-0000-0000-0000-000000000000',
-  'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF',
-  'To be filled by O.E.M.',
-  'Default string',
-  'System Serial Number',
-  'None',
-  'N/A',
+  'ffffffff-ffff-ffff-ffff-ffffffffffff',
+  '03000200-0400-0500-0006-000700080009',
+  '03020100-0504-0706-0809-0a0b0c0d0e0f',
+  '11111111-1111-1111-1111-111111111111',
+  'to be filled by o.e.m.',
+  'to be filled by o.e.m',
+  'to be filled by oem',
+  'default string',
+  'system serial number',
+  'chassis serial number',
+  'base board serial number',
+  'motherboard serial number',
+  'not specified',
+  'not available',
+  'not applicable',
+  'unknown',
+  'none',
+  'n/a',
+  'na',
+  'null',
+  'empty',
+  'invalid',
+  'oem',
+  'tbd',
+  '0123456789',
+  '123456789',
+  '1234567890',
+  '0123456789abcdef',
 ]);
+
+export function isInvalidHardwareId(val?: string | null): boolean {
+  const trimmed = (val || '').trim();
+  if (!trimmed || trimmed.length <= 2) return true;
+  const lower = trimmed.toLowerCase();
+  if (INVALID_IDS_LOWER.has(lower)) return true;
+  if (lower.includes('to be filled') || lower.includes('default string')) return true;
+  const stripped = lower.replace(/[-\s_.]/g, '');
+  if (!stripped || /^([a-z0-9])\1+$/.test(stripped)) return true;
+  return false;
+}
+
+export function computeAgentStatus(
+  agent: { status: string; lastHeartbeatAt?: Date | string | null },
+  offlineCutoffMs: number,
+): string {
+  if (agent.status === 'REVOKED' || agent.status === 'CONFLICT') {
+    return agent.status;
+  }
+  const hbMs = agent.lastHeartbeatAt ? new Date(agent.lastHeartbeatAt).getTime() : 0;
+  return hbMs >= offlineCutoffMs ? 'ONLINE' : 'OFFLINE';
+}
 
 function sha256(val: string) {
   return crypto.createHash('sha256').update(val).digest('hex');
@@ -150,7 +194,7 @@ export class AgentsService {
     const cleanUuid = payload.smbiosUuid?.trim() || '';
     const cleanSerial = payload.biosSerial?.trim() || '';
 
-    if (cleanUuid && !INVALID_IDS.has(cleanUuid)) {
+    if (!isInvalidHardwareId(cleanUuid)) {
       const existingByUuid = await this.prisma.deviceAgent.findFirst({
         where: { smbiosUuid: cleanUuid, agentUid: { not: agentUid }, status: { not: 'REVOKED' } },
       });
@@ -158,7 +202,7 @@ export class AgentsService {
         conflictReason = `Trùng SMBIOS UUID (${cleanUuid}) với Agent ${existingByUuid.agentUid} (${existingByUuid.hostname})`;
       }
     }
-    if (!conflictReason && cleanSerial && !INVALID_IDS.has(cleanSerial)) {
+    if (!conflictReason && !isInvalidHardwareId(cleanSerial)) {
       const existingBySerial = await this.prisma.deviceAgent.findFirst({
         where: { biosSerial: cleanSerial, agentUid: { not: agentUid }, status: { not: 'REVOKED' } },
       });
@@ -868,12 +912,7 @@ export class AgentsService {
 
     return agents.map((a) => ({
       ...a,
-      computedStatus:
-        a.status === 'REVOKED' || a.status === 'CONFLICT'
-          ? a.status
-          : a.lastHeartbeatAt && a.lastHeartbeatAt.getTime() >= cutoff
-            ? 'ONLINE'
-            : 'OFFLINE',
+      computedStatus: computeAgentStatus(a, cutoff),
     }));
   }
 

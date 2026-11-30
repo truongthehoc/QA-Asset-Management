@@ -367,24 +367,34 @@ export class DiscoveryService {
       let newDevicesFound = 0;
       for (const h of discoveredHosts) {
         // Correlate against registered Agents & DiscoveredDevices
-        const matchedAgent = await this.prisma.deviceAgent.findFirst({
-          where: {
-            OR: [
-              h.mac ? { primaryMac: h.mac } : undefined,
-              { lastIpAddress: h.ip },
-            ].filter(Boolean) as any[],
-          },
-        });
+        // Prioritize MAC address when available to avoid false matches on reused DHCP IPs
+        const matchedAgent = h.mac
+          ? await this.prisma.deviceAgent.findFirst({
+              where: {
+                status: { not: 'REVOKED' },
+                OR: [
+                  { primaryMac: h.mac },
+                  { primaryMac: null, lastIpAddress: h.ip },
+                ],
+              },
+            })
+          : await this.prisma.deviceAgent.findFirst({
+              where: { status: { not: 'REVOKED' }, lastIpAddress: h.ip },
+            });
         if (matchedAgent?.assetId) continue; // Already official asset
 
-        const existingDisc = await this.prisma.discoveredDevice.findFirst({
-          where: {
-            OR: [
-              h.mac ? { macAddress: h.mac } : undefined,
-              { ipAddress: h.ip },
-            ].filter(Boolean) as any[],
-          },
-        });
+        const existingDisc = h.mac
+          ? await this.prisma.discoveredDevice.findFirst({
+              where: {
+                OR: [
+                  { macAddress: h.mac },
+                  { macAddress: null, ipAddress: h.ip },
+                ],
+              },
+            })
+          : await this.prisma.discoveredDevice.findFirst({
+              where: { ipAddress: h.ip },
+            });
 
         if (existingDisc) {
           await this.prisma.discoveredDevice.update({

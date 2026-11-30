@@ -404,7 +404,7 @@ export const DiscoveryApprovePage: React.FC = () => {
               >
                 {meta.assetTypes.map((t: any) => (
                   <option key={t.id} value={t.id}>
-                    {t.code} — {t.name}
+                    {t.name}
                   </option>
                 ))}
               </select>

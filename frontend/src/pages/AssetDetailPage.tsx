@@ -336,7 +336,7 @@ export const AssetDetailPage: React.FC = () => {
             </span>
             <h1 className="text-xl font-semibold text-ink-primary">{asset.name}</h1>
             <AssetStatusBadge status={asset.status} />
-            {agent && <AgentStatusBadge status={agent.status} />}
+            {agent && <AgentStatusBadge status={agent.computedStatus || agent.status} />}
           </div>
         </div>
         <div className="flex items-center gap-2">
