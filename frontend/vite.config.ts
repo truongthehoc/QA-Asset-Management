@@ -19,6 +19,10 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(getGitVersion()),
   },
+  build: {
+    // Avoid colliding with the SPA route "/assets" when served via Nginx (try_files $uri $uri/ /index.html)
+    assetsDir: 'static',
+  },
   server: {
     port: 5175,
     strictPort: false,

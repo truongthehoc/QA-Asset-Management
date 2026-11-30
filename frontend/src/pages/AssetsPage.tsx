@@ -31,7 +31,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAssetStatuses } from '../contexts/AssetStatusContext';
 import { PageHeader, Modal, AssetStatusBadge, AgentStatusBadge } from '../components/UiPrimitives';
 import { AssetQrLabel } from '../components/AssetQrLabel';
-import { formatVnd, formatDate } from '../utils/format';
+import { formatVnd, formatDate, resolveAgentStatus } from '../utils/format';
 
 const QUICK_TRANSFER_REASONS = [
   'Điều chuyển nhân sự',
@@ -353,7 +353,7 @@ export const AssetsPage: React.FC = () => {
       if (!Number.isNaN(price)) totalValue += price;
 
       const ag = a.agents?.find((x: any) => x.status !== 'REVOKED') || a.agents?.[0];
-      const agStatus = ag ? ag.computedStatus || ag.status : null;
+      const agStatus = ag ? resolveAgentStatus(ag) : null;
       if (!ag) noAgent++;
       else if (agStatus === 'ONLINE') agentOnline++;
       else agentOffline++;
@@ -705,7 +705,7 @@ export const AssetsPage: React.FC = () => {
                     <div className="text-right">
                       <div className="text-[10px] text-ink-muted mb-0.5">Agent / Giá trị</div>
                       <div className="flex justify-end">
-                        {ag ? <AgentStatusBadge status={ag.computedStatus || ag.status} /> : <span className="text-[11px] text-ink-muted">Không có Agent</span>}
+                        {ag ? <AgentStatusBadge status={resolveAgentStatus(ag)} /> : <span className="text-[11px] text-ink-muted">Không có Agent</span>}
                       </div>
                       <div className="text-[11px] font-medium tabular-nums mt-0.5">{formatVnd(a.purchase?.purchasePrice)}</div>
                     </div>
@@ -848,7 +848,7 @@ export const AssetsPage: React.FC = () => {
                       </td>
                       <td className="td-cell">
                         {ag ? (
-                          <AgentStatusBadge status={ag.computedStatus || ag.status} />
+                          <AgentStatusBadge status={resolveAgentStatus(ag)} />
                         ) : (
                           <span className="text-xs text-ink-muted">Không có Agent</span>
                         )}

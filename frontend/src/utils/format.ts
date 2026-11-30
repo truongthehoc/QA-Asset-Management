@@ -44,6 +44,19 @@ export function formatBytes(bytes?: number | null): string {
   return `${(bytes / 1048576).toFixed(2)} MB`;
 }
 
+export function resolveAgentStatus(
+  agent?: { status?: string; computedStatus?: string; lastHeartbeatAt?: string | Date | null } | null,
+  offlineThresholdMin = 15,
+): string {
+  if (!agent) return 'OFFLINE';
+  if (agent.computedStatus) return agent.computedStatus;
+  if (agent.status === 'REVOKED' || agent.status === 'CONFLICT') return agent.status;
+  if (!agent.lastHeartbeatAt) return 'OFFLINE';
+  const hbMs = new Date(agent.lastHeartbeatAt).getTime();
+  if (Number.isNaN(hbMs)) return 'OFFLINE';
+  return Date.now() - hbMs <= offlineThresholdMin * 60_000 ? 'ONLINE' : 'OFFLINE';
+}
+
 export const ASSET_STATUS_META: Record<string, { label: string; cls: string }> = {
   IN_USE: { label: 'Đang sử dụng', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   UNALLOCATED: { label: 'Chưa phân bổ', cls: 'bg-sky-50 text-sky-700 border-sky-200' },

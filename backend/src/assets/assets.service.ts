@@ -168,10 +168,14 @@ export class AssetsService {
 
     return assets.map((asset) => ({
       ...asset,
-      agents: asset.agents.map((ag) => ({
-        ...ag,
-        computedStatus: computeAgentStatus(ag, cutoff),
-      })),
+      agents: asset.agents.map((ag) => {
+        const computed = computeAgentStatus(ag, cutoff);
+        return {
+          ...ag,
+          status: computed,
+          computedStatus: computed,
+        };
+      }),
     }));
   }
 
@@ -267,7 +271,9 @@ export class AssetsService {
       const cutoff = Date.now() - offlineMin * 60_000;
 
       for (const ag of asset.agents as any[]) {
-        ag.computedStatus = computeAgentStatus(ag, cutoff);
+        const computed = computeAgentStatus(ag, cutoff);
+        ag.status = computed;
+        ag.computedStatus = computed;
         if (Array.isArray(ag.snapshots)) {
           for (const snap of ag.snapshots) {
             let logicalDrives: any[] = [];
