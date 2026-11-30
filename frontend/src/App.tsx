@@ -37,6 +37,7 @@ import { RolesPage } from './pages/admin/RolesPage';
 import { SettingsPage } from './pages/admin/SettingsPage';
 import { AgentManagementPage } from './pages/admin/AgentManagementPage';
 import { AuditLogsPage } from './pages/admin/AuditLogsPage';
+import { BackupRestorePage } from './pages/admin/BackupRestorePage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SoftwareInfoPage } from './pages/SoftwareInfoPage';
 import { ContractsPage } from './pages/ContractsPage';
@@ -99,6 +100,7 @@ export function App() {
           <Route path="/admin/roles" element={<ProtectedRoute><RolesPage /></ProtectedRoute>} />
           <Route path="/admin/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
           <Route path="/admin/agent-management" element={<ProtectedRoute><AgentManagementPage /></ProtectedRoute>} />
+          <Route path="/admin/backup-restore" element={<ProtectedRoute><BackupRestorePage /></ProtectedRoute>} />
           <Route path="/admin/audit-logs" element={<ProtectedRoute><AuditLogsPage /></ProtectedRoute>} />
 
           <Route path="*" element={<Navigate to="/" replace />} />

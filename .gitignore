@@ -17,9 +17,11 @@ build/
 *.sqlite
 *.sqlite3
 
-# Uploaded user files
+# Uploaded user files & backups
 backend/storage/uploads/*
 !backend/storage/uploads/.gitkeep
+backend/storage/backups/*
+!backend/storage/backups/.gitkeep
 
 # .NET / C# Agent build outputs
 agent/**/bin/

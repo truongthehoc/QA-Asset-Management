@@ -121,6 +121,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   CONTRACT_CREATED: 'Tạo mới hợp đồng',
   CONTRACT_UPDATED: 'Cập nhật hợp đồng',
   CONTRACT_DELETED: 'Xóa hợp đồng',
+  BACKUP_CREATED: 'Sao lưu dữ liệu hệ thống',
+  BACKUP_RESTORED: 'Khôi phục dữ liệu hệ thống',
+  BACKUP_DELETED: 'Xóa bản sao lưu dữ liệu',
+  BACKUP_CONFIG_UPDATED: 'Cập nhật lịch sao lưu tự động',
 };
 
 export function formatAuditAction(action?: string | null): string {

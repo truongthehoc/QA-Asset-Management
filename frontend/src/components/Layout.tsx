@@ -37,6 +37,7 @@ import {
   FileClock,
   FileText,
   Info,
+  DatabaseBackup,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
@@ -377,6 +378,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       items: [
         { to: '/admin/settings', label: 'Cấu hình hệ thống', icon: Sliders, badge: 0, show: can('admin.settings') },
         { to: '/admin/agent-management', label: 'Quản lý phiên bản Agent', icon: Cpu, badge: 0, show: can('admin.settings') },
+        { to: '/admin/backup-restore', label: 'Sao lưu & Khôi phục', icon: DatabaseBackup, badge: 0, show: can('admin.settings') },
         { to: '/admin/audit-logs', label: 'Nhật ký hệ thống', icon: FileClock, badge: 0, show: can('admin.audit') },
       ].filter((item) => item.show),
     },
