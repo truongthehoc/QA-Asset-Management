@@ -59,6 +59,24 @@ export class DiscoveryController {
     return this.discoveryService.approveDevice(id, body, user, req.ip);
   }
 
+  @Post('devices/:id/link-asset')
+  @RequirePermissions('discovery.approve')
+  linkAsset(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      assetId: string;
+      reason?: string;
+      revokeOldAgents?: boolean;
+      refreshBaseline?: boolean;
+      syncHostname?: boolean;
+    },
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+  ) {
+    return this.discoveryService.linkToExistingAsset(id, body, user, req.ip);
+  }
+
   @Post('devices/bulk-ignore')
   @RequirePermissions('discovery.approve')
   bulkIgnore(

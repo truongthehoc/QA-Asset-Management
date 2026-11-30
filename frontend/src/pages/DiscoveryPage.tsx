@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Pencil,
   Trash2,
+  Link2,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
@@ -472,6 +473,13 @@ export const DiscoveryPage: React.FC = () => {
                             <>
                               <Link to={`/discovery/approve/${dev.id}`} className="btn-primary px-2.5 py-1.5 text-xs">
                                 <CheckCircle className="w-3.5 h-3.5" /> Duyệt
+                              </Link>
+                              <Link
+                                to={`/discovery/approve/${dev.id}?mode=link`}
+                                className="btn-secondary text-brand border-sky-200 bg-sky-50 hover:bg-sky-100 px-2.5 py-1.5 text-xs"
+                                title="Gắn Agent này vào tài sản đã tồn tại (VD: sau khi cài lại Windows)"
+                              >
+                                <Link2 className="w-3.5 h-3.5" /> Gắn TS có sẵn
                               </Link>
                               <button onClick={() => handleIgnore(dev)} className="btn-secondary px-2.5 py-1.5 text-xs">
                                 <XCircle className="w-3.5 h-3.5" /> Bỏ qua

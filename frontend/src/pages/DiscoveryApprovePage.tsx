@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   CheckCircle,
@@ -14,13 +14,17 @@ import {
   Cpu,
   ShieldAlert,
   Network,
+  Link2,
+  PlusCircle,
+  Search,
+  Sparkles,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useAssetStatuses } from '../contexts/AssetStatusContext';
-import { PageHeader, Badge } from '../components/UiPrimitives';
+import { PageHeader, Badge, AgentStatusBadge } from '../components/UiPrimitives';
 import { CurrencyInput, DateInputVN } from '../components/FormInputs';
-import { DOC_TYPE_LABELS, formatBytes, formatDateTime } from '../utils/format';
+import { DOC_TYPE_LABELS, formatBytes, formatDateTime, resolveAgentStatus } from '../utils/format';
 
 interface PendingDoc {
   localId: string;
@@ -41,13 +45,51 @@ const QUICK_DOC_TYPES = [
   { key: 'WARRANTY', label: '+ Bảo hành' },
 ];
 
+const PLACEHOLDER_SERIALS = new Set([
+  '',
+  'to be filled by o.e.m.',
+  'to be filled by oem',
+  'default string',
+  'system serial number',
+  'none',
+  'n/a',
+  'unknown',
+]);
+
+function getAssetMatchReason(asset: any, dev: any): string | null {
+  if (!asset || !dev) return null;
+  const devSn = String(dev.serialNumber || '').trim().toLowerCase();
+  const assetSn = String(asset.serialNumber || '').trim().toLowerCase();
+  if (devSn && !PLACEHOLDER_SERIALS.has(devSn) && !devSn.includes('to be filled') && assetSn === devSn) {
+    return 'Trùng Serial Number';
+  }
+  const devHost = String(dev.hostname || '').trim().toLowerCase();
+  const assetHost = String(asset.hostname || '').trim().toLowerCase();
+  if (devHost && assetHost && devHost === assetHost) {
+    return 'Trùng Hostname';
+  }
+  return null;
+}
+
 export const DiscoveryApprovePage: React.FC = () => {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { activeStatuses } = useAssetStatuses();
 
+  const [mode, setMode] = useState<'CREATE' | 'LINK'>(
+    searchParams.get('mode') === 'link' ? 'LINK' : 'CREATE',
+  );
   const [device, setDevice] = useState<any>(null);
+  const [existingAssets, setExistingAssets] = useState<any[]>([]);
+  const [assetSearch, setAssetSearch] = useState('');
+  const [selectedAssetId, setSelectedAssetId] = useState('');
+  const [linkReason, setLinkReason] = useState('Cài lại Windows / cài đặt lại Windows Agent');
+  const [revokeOldAgents, setRevokeOldAgents] = useState(true);
+  const [refreshBaseline, setRefreshBaseline] = useState(true);
+  const [syncHostname, setSyncHostname] = useState(true);
+
   const [meta, setMeta] = useState<any>({
     departments: [],
     assetTypes: [],
@@ -100,13 +142,15 @@ export const DiscoveryApprovePage: React.FC = () => {
 
   useEffect(() => {
     setLoading(true);
-    Promise.all([api.get('/discovery/devices'), api.get('/admin/meta')])
-      .then(([devRes, metaRes]) => {
+    Promise.all([api.get('/discovery/devices'), api.get('/admin/meta'), api.get('/assets')])
+      .then(([devRes, metaRes, assetsRes]) => {
         const list: any[] = devRes.data || [];
         const found = list.find((d) => d.id === id) || null;
         const m = metaRes.data || { departments: [], assetTypes: [], locations: [], suppliers: [] };
+        const assetList: any[] = Array.isArray(assetsRes.data) ? assetsRes.data : [];
         setDevice(found);
         setMeta(m);
+        setExistingAssets(assetList);
 
         if (found) {
           const defaultType = m.assetTypes.find((t: any) => t.code === 'PC') || m.assetTypes[0];
@@ -122,6 +166,14 @@ export const DiscoveryApprovePage: React.FC = () => {
             hostname: detectedHostname,
             managingDepartmentId: itDept?.id || '',
           }));
+
+          if (found.approvalStatus === 'VERIFY_CONFLICT') {
+            setMode('LINK');
+          }
+          const matched = assetList.find((a) => getAssetMatchReason(a, found));
+          if (matched) {
+            setSelectedAssetId(matched.id);
+          }
         }
       })
       .catch(() => {
@@ -129,6 +181,65 @@ export const DiscoveryApprovePage: React.FC = () => {
       })
       .finally(() => setLoading(false));
   }, [id]);
+
+  const sortedAndFilteredAssets = useMemo(() => {
+    const q = assetSearch.trim().toLowerCase();
+    const withMatch = existingAssets
+      .filter((a) => a.status !== 'DISPOSED')
+      .map((a) => ({
+        asset: a,
+        matchReason: getAssetMatchReason(a, device),
+      }));
+
+    const filtered = q
+      ? withMatch.filter(({ asset: a }) => {
+          const holder = a.assignedEmployee?.fullName || a.assignedUserName || '';
+          const dept = a.usingDepartment?.name || '';
+          return (
+            String(a.assetCode || '').toLowerCase().includes(q) ||
+            String(a.name || '').toLowerCase().includes(q) ||
+            String(a.hostname || '').toLowerCase().includes(q) ||
+            String(a.serialNumber || '').toLowerCase().includes(q) ||
+            holder.toLowerCase().includes(q) ||
+            dept.toLowerCase().includes(q)
+          );
+        })
+      : withMatch;
+
+    return filtered.sort((x, y) => {
+      if (x.matchReason && !y.matchReason) return -1;
+      if (!x.matchReason && y.matchReason) return 1;
+      return 0;
+    });
+  }, [existingAssets, assetSearch, device]);
+
+  const handleLinkSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!id) return;
+    setErrorMsg('');
+    if (!selectedAssetId) {
+      setErrorMsg('Vui lòng chọn một tài sản có sẵn để liên kết.');
+      return;
+    }
+
+    setSaving(true);
+    setSaveStage('Đang liên kết Agent vào tài sản...');
+    try {
+      await api.post(`/discovery/devices/${id}/link-asset`, {
+        assetId: selectedAssetId,
+        reason: linkReason.trim() || 'Cài lại Windows / liên kết lại Windows Agent',
+        revokeOldAgents,
+        refreshBaseline,
+        syncHostname,
+      });
+      window.dispatchEvent(new Event('itam:refresh-badges'));
+      navigate(`/assets/${selectedAssetId}`);
+    } catch (err: any) {
+      setErrorMsg(err.response?.data?.message || 'Không thể liên kết thiết bị vào tài sản đã chọn.');
+      setSaving(false);
+      setSaveStage('');
+    }
+  };
 
   useEffect(() => {
     if (activeStatuses.length > 0 && !activeStatuses.some((s) => s.code === form.status)) {
@@ -279,9 +390,18 @@ export const DiscoveryApprovePage: React.FC = () => {
               <Link to="/discovery" className="btn-secondary">
                 Hủy
               </Link>
-              <button type="submit" form="approve-asset-form" disabled={saving} className="btn-primary">
-                <CheckCircle className="w-4 h-4" />
-                {saving ? saveStage || 'Đang duyệt...' : 'Phê duyệt & Ghi nhận tài sản'}
+              <button
+                type="submit"
+                form={mode === 'LINK' ? 'link-asset-form' : 'approve-asset-form'}
+                disabled={saving || (mode === 'LINK' && !selectedAssetId)}
+                className="btn-primary"
+              >
+                {mode === 'LINK' ? <Link2 className="w-4 h-4" /> : <CheckCircle className="w-4 h-4" />}
+                {saving
+                  ? saveStage || 'Đang xử lý...'
+                  : mode === 'LINK'
+                    ? 'Liên kết vào tài sản đã chọn'
+                    : 'Phê duyệt & Ghi nhận tài sản'}
               </button>
             </>
           }
@@ -362,6 +482,220 @@ export const DiscoveryApprovePage: React.FC = () => {
         </div>
       </div>
 
+      {/* Mode Switcher: Create New Asset vs Link to Existing Asset (Windows Reinstall) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => {
+            setMode('CREATE');
+            setErrorMsg('');
+          }}
+          className={`text-left p-4 rounded-lg border transition-all flex items-start gap-3 ${
+            mode === 'CREATE'
+              ? 'border-brand bg-sky-50/70 ring-2 ring-brand/15'
+              : 'border-line bg-white hover:bg-slate-50/80'
+          }`}
+        >
+          <div
+            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+              mode === 'CREATE' ? 'bg-brand text-white' : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            <PlusCircle className="w-4.5 h-4.5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-ink-primary">Tạo tài sản chính thức mới</div>
+            <p className="text-xs text-ink-muted mt-0.5">
+              Dành cho thiết bị mới chưa từng có trong danh sách tài sản. Hệ thống cấp mã tài sản mới và chốt Baseline v1.
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setMode('LINK');
+            setErrorMsg('');
+          }}
+          className={`text-left p-4 rounded-lg border transition-all flex items-start gap-3 ${
+            mode === 'LINK'
+              ? 'border-brand bg-sky-50/70 ring-2 ring-brand/15'
+              : 'border-line bg-white hover:bg-slate-50/80'
+          }`}
+        >
+          <div
+            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+              mode === 'LINK' ? 'bg-brand text-white' : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            <Link2 className="w-4.5 h-4.5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-ink-primary flex items-center gap-1.5 flex-wrap">
+              <span>Liên kết vào tài sản có sẵn</span>
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                Cài lại Windows / Thay Agent
+              </span>
+            </div>
+            <p className="text-xs text-ink-muted mt-0.5">
+              Gắn Agent mới vào tài sản đã tồn tại, tự động thu hồi Agent cũ và cập nhật Baseline mà không tạo trùng tài sản.
+            </p>
+          </div>
+        </button>
+      </div>
+
+      {mode === 'LINK' && (
+        <form id="link-asset-form" onSubmit={handleLinkSubmit} className="space-y-4">
+          <div className="panel p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-line">
+              <div className="flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-brand" />
+                <h2 className="text-sm font-semibold text-ink-primary">Chọn tài sản có sẵn để liên kết Agent mới</h2>
+              </div>
+              <span className="text-xs text-ink-muted tabular-nums">
+                {sortedAndFilteredAssets.length} tài sản khả dụng
+              </span>
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={assetSearch}
+                onChange={(e) => setAssetSearch(e.target.value)}
+                placeholder="Tìm theo mã tài sản, tên máy, hostname, serial, phòng ban, người sử dụng..."
+                className="input-field pl-9"
+              />
+            </div>
+
+            <div className="max-h-[340px] overflow-y-auto border border-line rounded-lg divide-y divide-slate-100">
+              {sortedAndFilteredAssets.length === 0 ? (
+                <div className="py-8 text-center text-xs text-ink-muted">
+                  Không tìm thấy tài sản phù hợp với từ khóa tìm kiếm.
+                </div>
+              ) : (
+                sortedAndFilteredAssets.map(({ asset: a, matchReason }) => {
+                  const isSelected = selectedAssetId === a.id;
+                  const ag = a.agents?.find((x: any) => x.status !== 'REVOKED') || a.agents?.[0];
+                  return (
+                    <label
+                      key={a.id}
+                      className={`flex items-start justify-between gap-3 p-3 cursor-pointer transition-colors ${
+                        isSelected ? 'bg-sky-50/80' : 'bg-white hover:bg-slate-50/80'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <input
+                          type="radio"
+                          name="targetAssetId"
+                          value={a.id}
+                          checked={isSelected}
+                          onChange={() => setSelectedAssetId(a.id)}
+                          className="mt-1 accent-brand cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono text-xs font-bold text-brand">{a.assetCode}</span>
+                            <span className="text-sm font-medium text-ink-primary">{a.name}</span>
+                            {a.assetType?.name && (
+                              <span className="text-[11px] text-ink-muted">· {a.assetType.name}</span>
+                            )}
+                            {matchReason && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <Sparkles className="w-3 h-3" /> Gợi ý: {matchReason}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-ink-muted mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                            {a.hostname && <span className="font-mono">Host: {a.hostname}</span>}
+                            {a.serialNumber && <span className="font-mono">SN: {a.serialNumber}</span>}
+                            <span>
+                              {a.usingDepartment?.name || 'Kho / Chưa phân bổ'}
+                              {a.assignedEmployee
+                                ? ` · ${a.assignedEmployee.code} — ${a.assignedEmployee.fullName}`
+                                : a.assignedUserName
+                                  ? ` · ${a.assignedUserName}`
+                                  : ''}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="shrink-0">
+                        {ag ? (
+                          <AgentStatusBadge status={resolveAgentStatus(ag)} />
+                        ) : (
+                          <span className="text-[11px] text-ink-muted">Chưa có Agent</span>
+                        )}
+                      </div>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+              <div className="space-y-2.5">
+                <label className="flex items-start gap-2 text-xs text-ink-primary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={revokeOldAgents}
+                    onChange={(e) => setRevokeOldAgents(e.target.checked)}
+                    className="mt-0.5 accent-brand rounded cursor-pointer"
+                  />
+                  <span>
+                    <strong>Tự động thu hồi (Revoke) Agent cũ</strong> đang gắn với tài sản này (tránh trùng Agent ngoại tuyến).
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-xs text-ink-primary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={refreshBaseline}
+                    onChange={(e) => setRefreshBaseline(e.target.checked)}
+                    className="mt-0.5 accent-brand rounded cursor-pointer"
+                  />
+                  <span>
+                    <strong>Cập nhật Baseline cấu hình mới</strong> từ bản thu thập mới nhất (khuyến nghị sau khi cài lại Windows).
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-xs text-ink-primary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={syncHostname}
+                    onChange={(e) => setSyncHostname(e.target.checked)}
+                    className="mt-0.5 accent-brand rounded cursor-pointer"
+                  />
+                  <span>
+                    <strong>Đồng bộ Hostname mới</strong> ({device.hostname || '—'}) vào hồ sơ tài sản.
+                  </span>
+                </label>
+              </div>
+
+              <div>
+                <label className="label-field">Lý do liên kết / ghi chú lịch sử</label>
+                <textarea
+                  rows={3}
+                  value={linkReason}
+                  onChange={(e) => setLinkReason(e.target.value)}
+                  className="input-field"
+                  placeholder="VD: Cài lại Windows 11, thay ổ SSD và cài lại Windows Agent..."
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-1">
+            <Link to="/discovery" className="btn-secondary">
+              Hủy bỏ
+            </Link>
+            <button type="submit" disabled={saving || !selectedAssetId} className="btn-primary px-5">
+              <Link2 className="w-4 h-4" />
+              {saving ? saveStage || 'Đang liên kết...' : 'Xác nhận liên kết vào tài sản đã chọn'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {mode === 'CREATE' && (
       <form id="approve-asset-form" onSubmit={handleSubmit} className="space-y-5">
         {/* Section 1: Định danh & Thông tin thiết bị */}
         <div className="panel p-5 space-y-4">
@@ -891,6 +1225,7 @@ export const DiscoveryApprovePage: React.FC = () => {
           </button>
         </div>
       </form>
+      )}
     </div>
   );
 };

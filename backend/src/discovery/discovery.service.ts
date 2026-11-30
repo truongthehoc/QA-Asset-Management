@@ -650,6 +650,193 @@ export class DiscoveryService {
     return result;
   }
 
+  /**
+   * Link a newly discovered device / re-enrolled Agent to an EXISTING official Asset
+   * (e.g. after Windows reinstall or Agent reinstallation) without creating a duplicate Asset slot.
+   */
+  async linkToExistingAsset(
+    discoveredId: string,
+    body: {
+      assetId: string;
+      reason?: string;
+      revokeOldAgents?: boolean;
+      refreshBaseline?: boolean;
+      syncHostname?: boolean;
+    },
+    actor: AuthUser,
+    ipAddress?: string,
+  ) {
+    if (!body?.assetId) {
+      throw new BadRequestException('Vui lòng chọn tài sản mục tiêu để liên kết.');
+    }
+
+    const disc = await this.prisma.discoveredDevice.findUnique({
+      where: { id: discoveredId },
+      include: {
+        agent: {
+          include: {
+            snapshots: {
+              orderBy: { collectedAt: 'desc' },
+              take: 1,
+              include: {
+                processors: true,
+                memoryModules: true,
+                disks: true,
+                graphics: true,
+                operatingSystem: true,
+                software: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!disc) throw new NotFoundException('Không tìm thấy thiết bị chờ duyệt.');
+    if (disc.approvalStatus === 'APPROVED') {
+      throw new BadRequestException('Thiết bị này đã được duyệt hoặc liên kết trước đó.');
+    }
+
+    const targetAsset = await this.prisma.asset.findUnique({
+      where: { id: body.assetId },
+      include: {
+        agents: true,
+        baselines: { orderBy: { version: 'desc' }, take: 1 },
+      },
+    });
+    if (!targetAsset) throw new NotFoundException('Không tìm thấy tài sản mục tiêu.');
+
+    const cleanReason = (body.reason || '').trim() || 'Cài lại Windows / liên kết lại Windows Agent';
+    const revokeOldAgents = body.revokeOldAgents !== false;
+    const refreshBaseline = body.refreshBaseline !== false;
+    const syncHostname = body.syncHostname !== false;
+
+    const latestSnap = disc.agent?.snapshots?.[0] || null;
+    const canonical = latestSnap ? buildCanonicalSnapshot(latestSnap) : null;
+
+    const oldActiveAgents = targetAsset.agents.filter(
+      (ag) => ag.status !== 'REVOKED' && ag.id !== disc.agentId,
+    );
+
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      let revokedOldCount = 0;
+      let newBaselineVersion: number | null = null;
+
+      if (disc.agentId) {
+        if (revokeOldAgents && oldActiveAgents.length > 0) {
+          const oldIds = oldActiveAgents.map((a) => a.id);
+          await tx.deviceAgent.updateMany({
+            where: { id: { in: oldIds } },
+            data: {
+              status: 'REVOKED',
+              revokedAt: new Date(),
+              revokeReason: `Thay thế bởi Agent ${disc.agent?.agentUid || disc.agentId} (${cleanReason})`,
+            },
+          });
+          revokedOldCount = oldIds.length;
+        }
+
+        // Close previous active link records for this asset
+        await tx.assetAgentLink.updateMany({
+          where: { assetId: targetAsset.id, isActive: true },
+          data: { isActive: false, unlinkedAt: new Date() },
+        });
+
+        // Attach new agent to existing asset & clear CONFLICT status
+        await tx.deviceAgent.update({
+          where: { id: disc.agentId },
+          data: {
+            assetId: targetAsset.id,
+            status: 'ONLINE',
+          },
+        });
+
+        await tx.assetAgentLink.create({
+          data: {
+            assetId: targetAsset.id,
+            agentId: disc.agentId,
+            reason: cleanReason,
+            isActive: true,
+          },
+        });
+
+        if (refreshBaseline && latestSnap && canonical) {
+          await tx.deviceBaseline.updateMany({
+            where: { assetId: targetAsset.id, isActive: true },
+            data: { isActive: false },
+          });
+          const nextVer = (targetAsset.baselines?.[0]?.version || 0) + 1;
+          await tx.deviceBaseline.create({
+            data: {
+              assetId: targetAsset.id,
+              agentId: disc.agentId,
+              snapshotId: latestSnap.id,
+              version: nextVer,
+              isActive: true,
+              baselineJson: JSON.stringify(canonical),
+              confirmedById: actor.id,
+              notes: `Baseline v${nextVer}: ${cleanReason}`,
+            },
+          });
+          newBaselineVersion = nextVer;
+        }
+      }
+
+      const assetUpdateData: any = {};
+      const newHostname = (disc.hostname || '').trim();
+      if (syncHostname && newHostname) {
+        assetUpdateData.hostname = newHostname;
+        if (!targetAsset.name || targetAsset.name === targetAsset.hostname) {
+          assetUpdateData.name = newHostname;
+        }
+      }
+      if (refreshBaseline && canonical) {
+        assetUpdateData.officialSpecsJson = JSON.stringify(canonical);
+      }
+
+      const updatedAsset =
+        Object.keys(assetUpdateData).length > 0
+          ? await tx.asset.update({
+              where: { id: targetAsset.id },
+              data: assetUpdateData,
+            })
+          : targetAsset;
+
+      await tx.discoveredDevice.update({
+        where: { id: disc.id },
+        data: {
+          approvalStatus: 'APPROVED',
+          assetId: targetAsset.id,
+          conflictReason: null,
+          reviewedBy: actor.fullName,
+          reviewedAt: new Date(),
+        },
+      });
+
+      return {
+        asset: updatedAsset,
+        linkedAgentId: disc.agentId || null,
+        linkedAgentUid: disc.agent?.agentUid || null,
+        revokedOldCount,
+        newBaselineVersion,
+      };
+    });
+
+    await this.auditService.logAsset({
+      assetId: targetAsset.id,
+      action: 'AGENT_RELINKED',
+      oldValue: oldActiveAgents.map((a) => a.agentUid).join(', ') || 'Không có Agent cũ',
+      newValue: `${disc.agent?.agentUid || disc.hostname || disc.ipAddress}${
+        outcome.newBaselineVersion ? ` (Baseline v${outcome.newBaselineVersion})` : ''
+      }`,
+      reason: cleanReason,
+      actorId: actor.id,
+      actorName: actor.fullName,
+      ipAddress,
+    });
+
+    return outcome;
+  }
+
   async ignoreDevice(discoveredId: string, reason: string, actor: AuthUser) {
     const disc = await this.prisma.discoveredDevice.findUnique({ where: { id: discoveredId } });
     if (!disc) throw new NotFoundException('Không tìm thấy thiết bị.');

@@ -118,6 +118,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   ENROLLMENT_TOKEN_REVOKED: 'Thu hồi Enrollment Token',
   AGENT_ENROLLED: 'Đăng ký Windows Agent',
   AGENT_REVOKED: 'Thu hồi Windows Agent',
+  AGENT_RELINKED: 'Liên kết lại Windows Agent vào tài sản',
   CONTRACT_CREATED: 'Tạo mới hợp đồng',
   CONTRACT_UPDATED: 'Cập nhật hợp đồng',
   CONTRACT_DELETED: 'Xóa hợp đồng',
