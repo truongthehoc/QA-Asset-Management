@@ -953,6 +953,8 @@ export class AgentsService {
 
   async listEnrollmentTokens() {
     const now = new Date();
+    const demoToken = 'ENROLL-ITAM-2026-INTERNAL';
+    const demoHash = sha256(demoToken);
     const list = await this.prisma.enrollmentToken.findMany({
       include: { createdBy: { select: { fullName: true } } },
       orderBy: { createdAt: 'desc' },
@@ -961,11 +963,13 @@ export class AgentsService {
       const isExpired = Boolean(t.expiresAt && t.expiresAt < now);
       const isExhausted = Boolean(t.maxUses && t.usedCount >= t.maxUses);
       const isUsable = !t.isRevoked && !isExpired && !isExhausted;
+      const resolvedValue = t.tokenValue || (t.tokenHash === demoHash ? demoToken : null);
       return {
         ...t,
         isExpired,
+        isExhausted,
         isUsable,
-        tokenValue: isUsable ? t.tokenValue : null,
+        tokenValue: isUsable ? resolvedValue : null,
       };
     });
   }
@@ -1198,6 +1202,151 @@ export class AgentsService {
     };
   }
 
+  async getQuickDownloadInfo() {
+    await this.ensureCurrentPsVersionRecord();
+    let version = this.currentPsAgentVersion;
+    let sourceAvailable = true;
+    try {
+      const meta = this.getLivePsAgentMeta();
+      version = meta.version;
+    } catch {
+      sourceAvailable = false;
+      const latest = await this.getLatestVersion();
+      version = latest?.version || this.currentPsAgentVersion;
+    }
+
+    const now = new Date();
+    const demoToken = 'ENROLL-ITAM-2026-INTERNAL';
+    const demoHash = sha256(demoToken);
+    const tokens = await this.prisma.enrollmentToken.findMany({
+      orderBy: [{ expiresAt: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    const usable = tokens
+      .map((t) => {
+        const rawValue = t.tokenValue || (t.tokenHash === demoHash ? demoToken : null);
+        const isExpired = Boolean(t.expiresAt && t.expiresAt <= now);
+        const isExhausted = Boolean(t.maxUses && t.usedCount >= t.maxUses);
+        const isUsable = !t.isRevoked && !isExpired && !isExhausted && Boolean(rawValue);
+        return { ...t, rawValue, isExpired, isExhausted, isUsable };
+      })
+      .filter((t) => t.isUsable);
+
+    if (!sourceAvailable) {
+      return {
+        available: false,
+        status: 'UNAVAILABLE' as const,
+        version,
+        filename: `ITAssetAgent-Setup-v${version}.bat`,
+        tokenName: null,
+        expiresAt: null,
+        daysRemaining: null,
+        message: 'Không tìm thấy gói mã nguồn Windows Agent trên máy chủ.',
+      };
+    }
+
+    if (usable.length > 0) {
+      const active = usable[0];
+      const daysRemaining = Math.max(0, Math.ceil((active.expiresAt.getTime() - now.getTime()) / 86_400_000));
+      const expiringSoon = daysRemaining <= 7;
+      return {
+        available: true,
+        status: expiringSoon ? ('EXPIRING_SOON' as const) : ('READY' as const),
+        version,
+        filename: `ITAssetAgent-Setup-v${version}.bat`,
+        tokenName: active.name,
+        tokenPreview: active.tokenPreview,
+        expiresAt: active.expiresAt.toISOString(),
+        daysRemaining,
+        remainingUses: active.maxUses ? Math.max(0, active.maxUses - active.usedCount) : null,
+        rawValue: active.rawValue!,
+        message: expiringSoon
+          ? `Bộ cài Agent v${version} sẵn sàng tải (Token "${active.name}" sắp hết hạn — còn ${daysRemaining} ngày).`
+          : `Bộ cài Windows Agent mới nhất (v${version}) sẵn sàng tải xuống.`,
+      };
+    }
+
+    // No usable token: inspect reason (expired vs exhausted vs revoked/missing)
+    const nonRevoked = tokens.filter((t) => !t.isRevoked);
+    const expiredList = nonRevoked
+      .filter((t) => t.expiresAt && t.expiresAt <= now)
+      .sort((a, b) => b.expiresAt.getTime() - a.expiresAt.getTime());
+
+    if (expiredList.length > 0) {
+      const lastExp = expiredList[0];
+      return {
+        available: false,
+        status: 'EXPIRED' as const,
+        version,
+        filename: `ITAssetAgent-Setup-v${version}.bat`,
+        tokenName: lastExp.name,
+        expiresAt: lastExp.expiresAt.toISOString(),
+        daysRemaining: 0,
+        message: `Agent đã hết hạn đăng ký (Token "${lastExp.name}" hết hạn ngày ${lastExp.expiresAt.toLocaleDateString('vi-VN')}). Vui lòng cấp phát Token mới để tải bộ cài.`,
+      };
+    }
+
+    const exhaustedList = nonRevoked.filter((t) => t.maxUses && t.usedCount >= t.maxUses);
+    if (exhaustedList.length > 0) {
+      const lastExh = exhaustedList[0];
+      return {
+        available: false,
+        status: 'EXHAUSTED' as const,
+        version,
+        filename: `ITAssetAgent-Setup-v${version}.bat`,
+        tokenName: lastExh.name,
+        expiresAt: lastExh.expiresAt.toISOString(),
+        daysRemaining: 0,
+        message: `Gói cài đặt Agent đã hết lượt đăng ký tối đa (${lastExh.usedCount}/${lastExh.maxUses}). Vui lòng cấp phát Token mới.`,
+      };
+    }
+
+    return {
+      available: false,
+      status: 'NO_TOKEN' as const,
+      version,
+      filename: `ITAssetAgent-Setup-v${version}.bat`,
+      tokenName: null,
+      expiresAt: null,
+      daysRemaining: null,
+      message: 'Hiện chưa có Enrollment Token hiệu lực cho Agent. Vui lòng tạo Token mới tại trang Quản lý Agent.',
+    };
+  }
+
+  async buildQuickInstaller(
+    data: { backendUrl?: string; allowSelfSignedCert?: boolean },
+    actor?: { id?: string; fullName?: string },
+  ): Promise<{ filename: string; content: Buffer }> {
+    const info = await this.getQuickDownloadInfo();
+    if (!info.available || !('rawValue' in info) || !info.rawValue) {
+      throw new BadRequestException({
+        code: 'AGENT_EXPIRED',
+        status: info.status,
+        version: info.version,
+        expiresAt: info.expiresAt,
+        message: info.message,
+      });
+    }
+
+    const result = await this.buildOneClickInstaller({
+      backendUrl: data.backendUrl,
+      enrollmentToken: info.rawValue,
+      allowSelfSignedCert: data.allowSelfSignedCert,
+    });
+
+    if (actor?.fullName) {
+      await this.auditService.log({
+        userId: actor.id,
+        actorName: actor.fullName,
+        action: 'AGENT_QUICK_DOWNLOAD',
+        entityType: 'AgentVersion',
+        newValue: `${result.filename} (${info.tokenName || 'Token'})`,
+      });
+    }
+
+    return result;
+  }
+
   async buildOneClickInstaller(data: {
     backendUrl?: string;
     enrollmentToken?: string;
@@ -1210,6 +1359,21 @@ export class AgentsService {
     }
     if (!enrollmentToken) {
       throw new BadRequestException('Vui lòng nhập Enrollment Token để nhúng vào bộ cài.');
+    }
+
+    const matchedToken = await this.prisma.enrollmentToken.findUnique({
+      where: { tokenHash: sha256(enrollmentToken) },
+    });
+    if (matchedToken) {
+      if (matchedToken.isRevoked) {
+        throw new BadRequestException('Enrollment Token đã bị thu hồi — vui lòng chọn hoặc tạo Token mới.');
+      }
+      if (matchedToken.expiresAt <= new Date()) {
+        throw new BadRequestException('Enrollment Token đã hết hạn — vui lòng tạo Token mới trước khi tải bộ cài.');
+      }
+      if (matchedToken.maxUses && matchedToken.usedCount >= matchedToken.maxUses) {
+        throw new BadRequestException('Enrollment Token đã hết lượt sử dụng — vui lòng tạo Token mới.');
+      }
     }
 
     const agentDir = this.resolveWindowsAgentDir();

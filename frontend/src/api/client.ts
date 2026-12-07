@@ -46,3 +46,19 @@ export async function downloadAuthorizedFile(urlPath: string, fallbackName: stri
   a.remove();
   window.URL.revokeObjectURL(blobUrl);
 }
+
+export async function parseApiError(err: any, fallbackMessage: string): Promise<{ message: string; payload?: any }> {
+  const data = err?.response?.data;
+  if (data instanceof Blob) {
+    try {
+      const text = await data.text();
+      const parsed = JSON.parse(text);
+      const msg = Array.isArray(parsed?.message) ? parsed.message.join(', ') : parsed?.message;
+      return { message: msg || fallbackMessage, payload: parsed };
+    } catch {
+      return { message: fallbackMessage };
+    }
+  }
+  const msg = Array.isArray(data?.message) ? data.message.join(', ') : data?.message;
+  return { message: msg || fallbackMessage, payload: data };
+}

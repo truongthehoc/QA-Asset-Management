@@ -38,10 +38,13 @@ import {
   FileText,
   Info,
   DatabaseBackup,
+  Download,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
-import { api } from '../api/client';
+import { api, parseApiError } from '../api/client';
 import { Modal, Badge } from './UiPrimitives';
 import { formatRelativeTime } from '../utils/format';
 
@@ -122,7 +125,28 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     };
   }, [user, branding.idleTimeoutMin, logout, navigate]);
   const [badges, setBadges] = useState({ pendingApproval: 0, unresolvedAlerts: 0 });
-  const [toasts, setToasts] = useState<Array<{ id: string; title: string; desc: string; to: string; kind: 'discovery' | 'alert' }>>([]);
+  const [toasts, setToasts] = useState<
+    Array<{
+      id: string;
+      title: string;
+      desc: string;
+      to?: string;
+      actionLabel?: string;
+      kind: 'discovery' | 'alert' | 'agent-ok' | 'agent-expired';
+    }>
+  >([]);
+  const [agentQuickInfo, setAgentQuickInfo] = useState<{
+    available: boolean;
+    status: 'READY' | 'EXPIRING_SOON' | 'EXPIRED' | 'EXHAUSTED' | 'NO_TOKEN' | 'UNAVAILABLE';
+    version: string;
+    filename: string;
+    tokenName?: string | null;
+    expiresAt?: string | null;
+    daysRemaining?: number | null;
+    message: string;
+  } | null>(null);
+  const [downloadingAgent, setDownloadingAgent] = useState(false);
+  const prevAgentAvailableRef = useRef<boolean | null>(null);
   const prevSnapshotRef = useRef<{
     initialized: boolean;
     pendingApproval: number;
@@ -190,6 +214,36 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     });
   };
 
+  const resetAgentExpiryReadState = () => {
+    setReadNotifIds((prev) => {
+      const next = prev.filter((id) => !id.startsWith('agent-token-') && !id.startsWith('agent-quick-'));
+      if (next.length === prev.length) return prev;
+      try {
+        localStorage.setItem(readStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const pushToast = (
+    item: {
+      title: string;
+      desc: string;
+      to?: string;
+      actionLabel?: string;
+      kind: 'discovery' | 'alert' | 'agent-ok' | 'agent-expired';
+    },
+    durationMs = 3500,
+  ) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-2), { ...item, id }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, durationMs);
+  };
+
   // Change Password Form State
   const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [pwdStatus, setPwdStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -198,13 +252,147 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   useEffect(() => {
     let active = true;
 
-    const pushToast = (item: { title: string; desc: string; to: string; kind: 'discovery' | 'alert' }) => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-2), { ...item, id }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3000);
+    const fetchQuickAgentInfo = async () => {
+      if (!active || document.visibilityState === 'hidden') return;
+      try {
+        const res = await api.get('/agents/quick-download-info');
+        if (!active || !res.data) return;
+        const nextInfo = res.data;
+        setAgentQuickInfo(nextInfo);
+
+        const wasAvailable = prevAgentAvailableRef.current;
+        prevAgentAvailableRef.current = Boolean(nextInfo.available);
+
+        // Khi phát hiện Agent chuyển sang trạng thái hết hạn / hết hiệu lực, tự động bật lại chuông & bắn thông báo
+        if (wasAvailable === true && !nextInfo.available) {
+          resetAgentExpiryReadState();
+          window.dispatchEvent(new CustomEvent('itam:refresh-badges'));
+          pushToast(
+            {
+              kind: 'agent-expired',
+              title:
+                nextInfo.status === 'EXPIRED'
+                  ? 'Gói tải nhanh Agent đã hết hạn'
+                  : 'Không thể tải nhanh Agent',
+              desc: nextInfo.message,
+              to: can('admin.settings') ? '/admin/agent-management' : undefined,
+              actionLabel: can('admin.settings') ? 'Cấp Token mới →' : undefined,
+            },
+            5500,
+          );
+        }
+      } catch {
+        // ignore transient network errors
+      }
     };
+
+    fetchQuickAgentInfo();
+    const timer = window.setInterval(fetchQuickAgentInfo, 30_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') fetchQuickAgentInfo();
+    };
+    const onAgentUpdated = () => fetchQuickAgentInfo();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('itam:agent-updated', onAgentUpdated);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('itam:agent-updated', onAgentUpdated);
+    };
+  }, [user?.id]);
+
+  const handleQuickDownloadAgent = async () => {
+    if (downloadingAgent) return;
+    setMenuOpen(false);
+    setNotifOpen(false);
+    setDownloadingAgent(true);
+
+    const backendUrl =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+        ? 'http://localhost:3001'
+        : window.location.origin;
+
+    try {
+      const res = await api.post(
+        '/agents/quick-download',
+        { backendUrl },
+        { responseType: 'blob' },
+      );
+      const cd = String(res.headers?.['content-disposition'] || '');
+      const match = cd.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+      const fallbackName = agentQuickInfo?.filename || `ITAssetAgent-Setup-v${agentQuickInfo?.version || '1.6.0-ps'}.bat`;
+      const downloadName = match?.[1] ? decodeURIComponent(match[1].replace(/"/g, '').trim()) : fallbackName;
+
+      const blobUrl = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = downloadName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(blobUrl);
+
+      pushToast(
+        {
+          kind: 'agent-ok',
+          title: `Đã tải Agent mới nhất (v${agentQuickInfo?.version || '1.6.0-ps'})`,
+          desc: `Tệp ${downloadName} đã sẵn sàng. Chạy bằng quyền Administrator trên máy Windows để cài đặt.`,
+        },
+        4500,
+      );
+      window.dispatchEvent(new CustomEvent('itam:agent-updated'));
+    } catch (err: any) {
+      const { message, payload } = await parseApiError(
+        err,
+        'Không thể tải bộ cài Agent mới nhất. Vui lòng kiểm tra Enrollment Token.',
+      );
+
+      setAgentQuickInfo((prev) => ({
+        available: false,
+        status: payload?.status || prev?.status || 'EXPIRED',
+        version: payload?.version || prev?.version || '1.6.0-ps',
+        filename: prev?.filename || `ITAssetAgent-Setup-v${payload?.version || prev?.version || '1.6.0-ps'}.bat`,
+        tokenName: prev?.tokenName || null,
+        expiresAt: payload?.expiresAt || prev?.expiresAt || null,
+        daysRemaining: 0,
+        message,
+      }));
+      prevAgentAvailableRef.current = false;
+
+      // Đánh dấu chưa đọc cho thông báo hết hạn Agent và đồng bộ lại trung tâm thông báo ngay lập tức
+      resetAgentExpiryReadState();
+      window.dispatchEvent(new CustomEvent('itam:refresh-badges'));
+      window.dispatchEvent(new CustomEvent('itam:agent-updated'));
+
+      const canManageAgent = can('admin.settings');
+      if (!canManageAgent) {
+        setNotifOpen(true);
+      }
+
+      pushToast(
+        {
+          kind: 'agent-expired',
+          title:
+            payload?.status === 'EXPIRED' || !payload?.status
+              ? 'Agent đã hết hạn — Đã cập nhật thông báo'
+              : 'Không thể tải nhanh Agent — Đã cập nhật thông báo',
+          desc: canManageAgent
+            ? message
+            : `${message} Vui lòng liên hệ Quản trị viên IT để cấp lại Token mới.`,
+          to: canManageAgent ? '/admin/agent-management' : undefined,
+          actionLabel: canManageAgent ? 'Gia hạn / Cấp Token mới →' : undefined,
+        },
+        6000,
+      );
+    } finally {
+      setDownloadingAgent(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
 
     const pollStatus = async () => {
       if (!active || document.visibilityState === 'hidden') return;
@@ -747,13 +935,86 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </form>
           </div>
 
-          {/* Right Header: Notification Bell + Borderless Account Dropdown */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right Header: Quick Agent Download + Notification Bell + Borderless Account Dropdown */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Quick Download Latest Windows Agent Button */}
+            {(() => {
+              const isExpiredOrUnavailable = agentQuickInfo ? !agentQuickInfo.available : false;
+              const isExpiringSoon = agentQuickInfo?.status === 'EXPIRING_SOON';
+              const versionLabel = agentQuickInfo?.version ? `v${agentQuickInfo.version}` : '';
+              const tooltipText = downloadingAgent
+                ? 'Đang đóng gói bộ cài Windows Agent mới nhất...'
+                : agentQuickInfo?.message || 'Tải nhanh bộ cài Windows Agent mới nhất (1-Click .bat)';
+
+              return (
+                <button
+                  type="button"
+                  onClick={handleQuickDownloadAgent}
+                  disabled={downloadingAgent}
+                  title={tooltipText}
+                  aria-label="Tải nhanh Windows Agent mới nhất"
+                  className={`relative inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-60 disabled:cursor-wait ${
+                    isExpiredOrUnavailable
+                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                      : 'bg-sky-50 hover:bg-brand text-brand hover:text-white border-sky-200 hover:border-brand group'
+                  }`}
+                >
+                  {downloadingAgent ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : isExpiredOrUnavailable ? (
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="hidden sm:inline whitespace-nowrap">
+                    {downloadingAgent
+                      ? 'Đang tải...'
+                      : isExpiredOrUnavailable
+                        ? 'Agent hết hạn'
+                        : 'Tải Agent'}
+                  </span>
+                  {!downloadingAgent && !isExpiredOrUnavailable && versionLabel && (
+                    <span className="hidden xl:inline-block font-mono text-[10px] px-1.5 py-0.2 rounded bg-white/80 text-brand group-hover:bg-white/20 group-hover:text-white transition-colors">
+                      {versionLabel}
+                    </span>
+                  )}
+                  {isExpiredOrUnavailable && (
+                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
+                  )}
+                  {!isExpiredOrUnavailable && isExpiringSoon && (
+                    <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-white" />
+                  )}
+                </button>
+              );
+            })()}
+
             {/* Notification Bell Dropdown */}
             <div className="relative" ref={notifRef}>
               {(() => {
-                const configNotifications = notifications.filter((n: any) => n.scope === 'CHANGE');
-                const allNotifIds = configNotifications.map((n: any) => String(n.id));
+                const baseHeaderNotifs = notifications.filter(
+                  (n: any) => n.scope === 'CHANGE' || n.scope === 'AGENT',
+                );
+                const hasServerAgentNotif = baseHeaderNotifs.some((n: any) => n.scope === 'AGENT');
+                const fallbackAgentNotif =
+                  !hasServerAgentNotif && agentQuickInfo && !agentQuickInfo.available
+                    ? [
+                        {
+                          id: `agent-quick-${agentQuickInfo.status}-${agentQuickInfo.expiresAt || 'now'}`,
+                          scope: 'AGENT',
+                          severity: agentQuickInfo.status === 'EXPIRED' ? 'CRITICAL' : 'HIGH',
+                          title:
+                            agentQuickInfo.status === 'EXPIRED'
+                              ? 'Gói tải nhanh Agent đã hết hạn'
+                              : 'Không thể tải nhanh bộ cài Agent',
+                          message: agentQuickInfo.message,
+                          detectedAt: agentQuickInfo.expiresAt || new Date().toISOString(),
+                          link: '/admin/agent-management',
+                          badgeLabel: agentQuickInfo.status === 'EXPIRED' ? 'Hết hạn' : 'Cần xử lý',
+                        },
+                      ]
+                    : [];
+                const headerNotifications = [...fallbackAgentNotif, ...baseHeaderNotifs];
+                const allNotifIds = headerNotifications.map((n: any) => String(n.id));
                 const unreadCount = allNotifIds.filter((id) => !readNotifIds.includes(id)).length;
 
                 return (
@@ -765,8 +1026,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                         setMenuOpen(false);
                       }}
                       className="relative p-2 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-slate-100/80 transition-colors"
-                      title="Thông báo thay đổi cấu hình"
-                      aria-label="Thông báo thay đổi cấu hình"
+                      title="Thông báo hệ thống & cấu hình"
+                      aria-label="Thông báo hệ thống & cấu hình"
                       aria-expanded={notifOpen}
                     >
                       <Bell className="w-[18px] h-[18px]" />
@@ -781,7 +1042,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                       <div className="fixed sm:absolute left-2 right-2 sm:left-auto sm:right-0 top-14 sm:top-auto sm:mt-2 sm:w-96 bg-white border border-line rounded-xl shadow-xl z-50 overflow-hidden">
                         <div className="px-4 py-3 border-b border-line flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-ink-primary">Thông báo cấu hình</span>
+                            <span className="text-sm font-semibold text-ink-primary">Thông báo hệ thống</span>
                             {unreadCount > 0 && (
                               <span className="px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200 text-[10px] font-semibold tabular-nums">
                                 {unreadCount} chưa đọc
@@ -798,38 +1059,45 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                                 Đã đọc tất cả
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setNotifOpen(false);
-                                navigate('/alerts?tab=changes');
-                              }}
-                              className="text-xs font-medium text-brand hover:underline"
-                            >
-                              Xem tất cả
-                            </button>
+                            {can('alerts.read') && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNotifOpen(false);
+                                  navigate('/alerts?tab=changes');
+                                }}
+                                className="text-xs font-medium text-brand hover:underline"
+                              >
+                                Xem tất cả
+                              </button>
+                            )}
                           </div>
                         </div>
 
                         <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
-                          {configNotifications.length === 0 ? (
+                          {headerNotifications.length === 0 ? (
                             <div className="py-8 px-4 text-center text-xs text-ink-muted">
-                              Không có thay đổi cấu hình nào cần xác minh.
+                              Không có thông báo mới hoặc thay đổi cấu hình cần xác minh.
                             </div>
                           ) : (
-                            configNotifications.slice(0, 10).map((n: any) => {
+                            headerNotifications.slice(0, 10).map((n: any) => {
                               const nid = String(n.id);
                               const isUnread = !readNotifIds.includes(nid);
                               const isCritical = n.severity === 'CRITICAL';
                               const isWarn = n.severity === 'HIGH' || n.severity === 'MEDIUM';
+                              const isAgentScope = n.scope === 'AGENT';
                               const targetLink =
-                                n.scope === 'CHANGE'
-                                  ? n.link || '/alerts?tab=changes'
-                                  : n.scope === 'LICENSE'
-                                    ? n.link || '/software'
-                                    : n.scope === 'CONTRACT'
-                                      ? n.link || '/contracts'
-                                      : `/alerts?tab=alerts&alertId=${encodeURIComponent(nid)}`;
+                                isAgentScope
+                                  ? can('admin.settings')
+                                    ? n.link || '/admin/agent-management'
+                                    : ''
+                                  : n.scope === 'CHANGE'
+                                    ? n.link || '/alerts?tab=changes'
+                                    : n.scope === 'LICENSE'
+                                      ? n.link || '/software'
+                                      : n.scope === 'CONTRACT'
+                                        ? n.link || '/contracts'
+                                        : `/alerts?tab=alerts&alertId=${encodeURIComponent(nid)}`;
 
                               return (
                                 <button
@@ -838,7 +1106,18 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                                   onClick={() => {
                                     markNotifRead(nid);
                                     setNotifOpen(false);
-                                    navigate(targetLink);
+                                    if (targetLink) {
+                                      navigate(targetLink);
+                                    } else if (isAgentScope) {
+                                      pushToast(
+                                        {
+                                          kind: 'agent-expired',
+                                          title: n.title,
+                                          desc: `${n.message} Vui lòng liên hệ Quản trị viên IT để cấp lại Token mới.`,
+                                        },
+                                        5000,
+                                      );
+                                    }
                                   }}
                                   className={`w-full text-left px-4 py-3 hover:bg-slate-50 flex items-start gap-3 transition-colors ${
                                     isUnread ? 'bg-sky-50/40' : 'bg-white opacity-75'
@@ -853,7 +1132,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                                           : 'bg-sky-100 text-sky-600'
                                     }`}
                                   >
-                                    <AlertCircle className="w-4 h-4" />
+                                    {isAgentScope ? <Cpu className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
                                   </div>
                                   <div className="min-w-0 flex-1">
                                     <div className="flex items-start justify-between gap-2">
@@ -862,8 +1141,23 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                                       </div>
                                       {isUnread && <span className="w-2 h-2 rounded-full bg-brand shrink-0 mt-1" />}
                                     </div>
-                                    <div className="text-[11px] text-ink-muted truncate mt-0.5">{n.message}</div>
-                                    <div className="text-[10px] text-ink-muted mt-1">{formatRelativeTime(n.detectedAt)}</div>
+                                    <div className="text-[11px] text-ink-muted line-clamp-2 mt-0.5">{n.message}</div>
+                                    <div className="flex items-center gap-2 mt-1">
+                                      {n.badgeLabel && (
+                                        <span
+                                          className={`text-[10px] px-1.5 py-0.2 rounded font-semibold ${
+                                            isCritical
+                                              ? 'bg-rose-50 text-rose-600'
+                                              : isWarn
+                                                ? 'bg-amber-50 text-amber-700'
+                                                : 'bg-sky-50 text-brand'
+                                          }`}
+                                        >
+                                          {n.badgeLabel}
+                                        </span>
+                                      )}
+                                      <span className="text-[10px] text-ink-muted">{formatRelativeTime(n.detectedAt)}</span>
+                                    </div>
                                   </div>
                                 </button>
                               );
@@ -1019,30 +1313,52 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           {toasts.map((t) => (
             <div
               key={t.id}
-              className="pointer-events-auto bg-white border border-sky-200 rounded-lg shadow-lg p-3.5 flex items-start gap-3 animate-fade-in"
+              className={`pointer-events-auto bg-white border rounded-lg shadow-lg p-3.5 flex items-start gap-3 animate-fade-in ${
+                t.kind === 'agent-expired'
+                  ? 'border-amber-300'
+                  : t.kind === 'agent-ok'
+                    ? 'border-emerald-200'
+                    : 'border-sky-200'
+              }`}
             >
               <div
                 className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                  t.kind === 'discovery' ? 'bg-sky-100 text-brand' : 'bg-amber-100 text-amber-700'
+                  t.kind === 'discovery'
+                    ? 'bg-sky-100 text-brand'
+                    : t.kind === 'agent-ok'
+                      ? 'bg-emerald-100 text-emerald-600'
+                      : t.kind === 'agent-expired'
+                        ? 'bg-rose-100 text-rose-600'
+                        : 'bg-amber-100 text-amber-700'
                 }`}
               >
-                {t.kind === 'discovery' ? <Radar className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
+                {t.kind === 'discovery' ? (
+                  <Radar className="w-4 h-4" />
+                ) : t.kind === 'agent-ok' ? (
+                  <CheckCircle2 className="w-4 h-4" />
+                ) : t.kind === 'agent-expired' ? (
+                  <AlertTriangle className="w-4 h-4" />
+                ) : (
+                  <Bell className="w-4 h-4" />
+                )}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-ink-primary">{t.title}</div>
-                <div className="text-[11px] text-ink-secondary mt-0.5">{t.desc}</div>
-                <div className="mt-2 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setToasts((prev) => prev.filter((x) => x.id !== t.id));
-                      navigate(t.to);
-                    }}
-                    className="text-xs font-semibold text-brand hover:underline"
-                  >
-                    Xem ngay →
-                  </button>
-                </div>
+                <div className="text-[11px] text-ink-secondary mt-0.5 leading-relaxed">{t.desc}</div>
+                {t.to && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToasts((prev) => prev.filter((x) => x.id !== t.id));
+                        navigate(t.to!);
+                      }}
+                      className="text-xs font-semibold text-brand hover:underline"
+                    >
+                      {t.actionLabel || 'Xem ngay →'}
+                    </button>
+                  </div>
+                )}
               </div>
               <button
                 type="button"

@@ -1,4 +1,5 @@
 import { Module, Injectable, Controller, Get, UseGuards } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { PrismaService } from '../prisma/prisma.service';
 import { JwtAuthGuard, PermissionsGuard, RequirePermissions, CurrentUser, AuthUser, buildAssetScopeWhere } from '../auth/guards';
@@ -9,7 +10,7 @@ export class DashboardService {
 
   async getOverview(user: AuthUser) {
     const scopeWhere = buildAssetScopeWhere(user);
-    const [assets, licenses, contracts, pendingApproval, pendingConfigChanges, pendingChangesList, offlineSetting, allAgents, alerts, recentChanges] =
+    const [assets, licenses, contracts, pendingApproval, pendingConfigChanges, pendingChangesList, offlineSetting, allAgents, alerts, recentChanges, enrollmentTokens] =
       await Promise.all([
         this.prisma.asset.findMany({
           where: scopeWhere,
@@ -69,6 +70,9 @@ export class DashboardService {
           },
           orderBy: { detectedAt: 'desc' },
           take: 8,
+        }),
+        this.prisma.enrollmentToken.findMany({
+          orderBy: [{ expiresAt: 'desc' }, { createdAt: 'desc' }],
         }),
       ]);
 
@@ -418,6 +422,80 @@ export class DashboardService {
       badgeLabel: 'Chờ xác minh',
     }));
 
+    const agentAlerts: Array<{
+      id: string;
+      scope: 'AGENT';
+      severity: 'CRITICAL' | 'HIGH' | 'MEDIUM';
+      title: string;
+      message: string;
+      detectedAt: string;
+      link: string;
+      badgeLabel: string;
+    }> = [];
+
+    const demoTokenHash = crypto.createHash('sha256').update('ENROLL-ITAM-2026-INTERNAL').digest('hex');
+    const activeAgentTokens = enrollmentTokens.filter(
+      (t) =>
+        !t.isRevoked &&
+        t.expiresAt > now &&
+        (!t.maxUses || t.usedCount < t.maxUses) &&
+        Boolean(t.tokenValue || t.tokenHash === demoTokenHash || t.tokenPreview === 'ENROLL-ITAM-...INTERNAL'),
+    );
+    if (activeAgentTokens.length === 0) {
+      const nonRevokedTokens = enrollmentTokens.filter((t) => !t.isRevoked);
+      const expiredToken = nonRevokedTokens.find((t) => t.expiresAt <= now);
+      const exhaustedToken = nonRevokedTokens.find((t) => t.maxUses && t.usedCount >= t.maxUses);
+      if (expiredToken) {
+        agentAlerts.push({
+          id: `agent-token-expired-${expiredToken.id}-${expiredToken.expiresAt.getTime()}`,
+          scope: 'AGENT',
+          severity: 'CRITICAL',
+          title: `Gói tải Agent đã hết hạn (${expiredToken.name})`,
+          message: `Enrollment Token hết hiệu lực ngày ${expiredToken.expiresAt.toLocaleDateString('vi-VN')} — không thể tải nhanh hoặc cài mới Agent.`,
+          detectedAt: expiredToken.expiresAt.toISOString(),
+          link: '/admin/agent-management',
+          badgeLabel: 'Hết hạn',
+        });
+      } else if (exhaustedToken) {
+        agentAlerts.push({
+          id: `agent-token-exhausted-${exhaustedToken.id}-${exhaustedToken.usedCount}`,
+          scope: 'AGENT',
+          severity: 'HIGH',
+          title: `Token cài đặt Agent đã hết lượt (${exhaustedToken.name})`,
+          message: `Đã dùng ${exhaustedToken.usedCount}/${exhaustedToken.maxUses} lượt đăng ký — cần tạo Token mới để tải nhanh Agent.`,
+          detectedAt: now.toISOString(),
+          link: '/admin/agent-management',
+          badgeLabel: 'Hết lượt',
+        });
+      } else {
+        agentAlerts.push({
+          id: 'agent-token-missing',
+          scope: 'AGENT',
+          severity: 'HIGH',
+          title: 'Chưa có Token hiệu lực để tải Agent',
+          message: 'Tất cả Enrollment Token đã thu hồi hoặc chưa khởi tạo — vui lòng cấp Token mới.',
+          detectedAt: now.toISOString(),
+          link: '/admin/agent-management',
+          badgeLabel: 'Cần cấp mới',
+        });
+      }
+    } else {
+      const primaryToken = activeAgentTokens[0];
+      const daysLeft = Math.ceil((primaryToken.expiresAt.getTime() - now.getTime()) / 86_400_000);
+      if (daysLeft <= 7) {
+        agentAlerts.push({
+          id: `agent-token-expiring-${primaryToken.id}-${daysLeft}`,
+          scope: 'AGENT',
+          severity: daysLeft <= 2 ? 'HIGH' : 'MEDIUM',
+          title: `Token tải Agent sắp hết hạn (còn ${daysLeft} ngày)`,
+          message: `Đợt "${primaryToken.name}" hết hạn ngày ${primaryToken.expiresAt.toLocaleDateString('vi-VN')}. Hãy chuẩn bị cấp Token mới.`,
+          detectedAt: now.toISOString(),
+          link: '/admin/agent-management',
+          badgeLabel: 'Sắp hết hạn',
+        });
+      }
+    }
+
     return {
       kpis: {
         totalAssets,
@@ -460,7 +538,7 @@ export class DashboardService {
           { name: 'Nghiêm trọng', key: 'CRITICAL', value: sevCounts.CRITICAL },
         ],
       },
-      alertCenter: [...configChangeAlerts, ...contractAlerts, ...licenseAlerts, ...openAssetAlerts].slice(0, 30),
+      alertCenter: [...agentAlerts, ...configChangeAlerts, ...contractAlerts, ...licenseAlerts, ...openAssetAlerts].slice(0, 30),
       expiringLicenseList: expiringLicenseList.slice(0, 8),
       recentAlerts: alerts.slice(0, 8),
       recentChanges,

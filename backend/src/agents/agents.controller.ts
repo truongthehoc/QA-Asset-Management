@@ -158,6 +158,26 @@ export class AgentsAdminController {
     return this.agentsService.createVersion(body);
   }
 
+  @Get('quick-download-info')
+  async getQuickDownloadInfo() {
+    const info = await this.agentsService.getQuickDownloadInfo();
+    const { rawValue: _secret, ...publicInfo } = info as any;
+    return publicInfo;
+  }
+
+  @Post('quick-download')
+  async quickDownloadInstaller(
+    @Body() body: { backendUrl?: string; allowSelfSignedCert?: boolean },
+    @CurrentUser() user: AuthUser,
+    @Res() res: Response,
+  ) {
+    const { filename, content } = await this.agentsService.buildQuickInstaller(body || {}, user);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+    return res.send(content);
+  }
+
   @Post('download-installer')
   @RequirePermissions('admin.settings')
   async downloadInstaller(

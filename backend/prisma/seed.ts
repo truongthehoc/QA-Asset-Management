@@ -317,11 +317,12 @@ async function main() {
   const rawEnrollToken = 'ENROLL-ITAM-2026-INTERNAL';
   await prisma.enrollmentToken.upsert({
     where: { tokenHash: sha256(rawEnrollToken) },
-    update: { isRevoked: false, expiresAt: new Date('2027-12-31') },
+    update: { isRevoked: false, expiresAt: new Date('2027-12-31'), tokenValue: rawEnrollToken },
     create: {
       name: 'Token triển khai GPO Q4/2026',
       tokenHash: sha256(rawEnrollToken),
       tokenPreview: 'ENROLL-ITAM-...INTERNAL',
+      tokenValue: rawEnrollToken,
       maxUses: 500,
       usedCount: 7,
       expiresAt: new Date('2027-12-31'),

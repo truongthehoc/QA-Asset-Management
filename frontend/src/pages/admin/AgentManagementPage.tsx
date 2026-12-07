@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { KeyRound, Copy, Plus, Package, Download, MonitorCheck, AlertCircle, RefreshCw } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, parseApiError } from '../../api/client';
 import { useDialog } from '../../contexts/DialogContext';
 import { PageHeader, Modal, Badge } from '../../components/UiPrimitives';
 import { formatDate } from '../../utils/format';
@@ -118,7 +118,9 @@ export const AgentManagementPage: React.FC = () => {
     });
     setNewRawToken(res.data.rawToken);
     setTokenForm({ name: '', maxUses: '100', expiresDays: '30' });
-    load({ id: res.data.id || '', rawToken: res.data.rawToken });
+    await load({ id: res.data.id || '', rawToken: res.data.rawToken });
+    window.dispatchEvent(new CustomEvent('itam:agent-updated'));
+    window.dispatchEvent(new CustomEvent('itam:refresh-badges'));
   };
 
   const handleDownloadInstaller = async (e: React.FormEvent) => {
@@ -142,7 +144,11 @@ export const AgentManagementPage: React.FC = () => {
       URL.revokeObjectURL(url);
       setMsg(`Đã tải file cài đặt 1-Click (${downloadName}). Chạy file này trên máy Windows bằng quyền Administrator để cài đặt.`);
     } catch (err: any) {
-      setErrMsg(err.response?.data?.message || 'Không thể tạo file cài đặt Agent.');
+      const { message } = await parseApiError(err, 'Không thể tạo file cài đặt Agent.');
+      setErrMsg(message);
+      await load();
+      window.dispatchEvent(new CustomEvent('itam:agent-updated'));
+      window.dispatchEvent(new CustomEvent('itam:refresh-badges'));
     } finally {
       setDownloading(false);
     }
@@ -159,7 +165,9 @@ export const AgentManagementPage: React.FC = () => {
     await api.patch(`/agents/tokens/${id}/revoke`);
     setMsg('');
     setErrMsg('Đã thu hồi Enrollment Token.');
-    load();
+    await load();
+    window.dispatchEvent(new CustomEvent('itam:agent-updated'));
+    window.dispatchEvent(new CustomEvent('itam:refresh-badges'));
   };
 
   const handlePushOtaAll = async () => {
@@ -185,7 +193,8 @@ export const AgentManagementPage: React.FC = () => {
     setVerOpen(false);
     setVerForm({ version: '', releaseNotes: '', downloadUrl: '', isLatest: true, isMandatory: false });
     setMsg('Đã phát hành thông tin phiên bản Windows Agent mới.');
-    load();
+    await load();
+    window.dispatchEvent(new CustomEvent('itam:agent-updated'));
   };
 
   return (
