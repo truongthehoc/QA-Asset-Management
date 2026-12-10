@@ -766,6 +766,164 @@ function Release-DaemonMutex {
     }
 }
 
+function Start-HiddenPowerShell {
+    param([string]$Arguments, [string]$WorkDir = $ScriptDir)
+    $psExe = Join-Path ([Environment]::SystemDirectory) "WindowsPowerShell\v1.0\powershell.exe"
+    if (-not (Test-Path -LiteralPath $psExe)) { $psExe = "powershell.exe" }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $psExe
+    $psi.Arguments = $Arguments
+    if ($WorkDir -and (Test-Path -LiteralPath $WorkDir)) { $psi.WorkingDirectory = $WorkDir }
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+    return [System.Diagnostics.Process]::Start($psi)
+}
+
+function Ensure-SilentLauncherAndTasks {
+    param([bool]$UpgradeTasks = $true)
+    if (-not $ScriptDir -or -not (Test-Path -LiteralPath $ScriptDir)) { return $null }
+    $launcherExe = Join-Path $ScriptDir "ITAssetAgentLauncher.exe"
+    $launcherVbs = Join-Path $ScriptDir "ITAssetAgentLauncher.vbs"
+
+    # 1. Ensure VBScript windowless fallback launcher exists
+    if (-not (Test-Path -LiteralPath $launcherVbs)) {
+        try {
+            $vbsLines = @(
+                'Dim fso, baseDir, mode, cfg, psExe, cmd, waitExit',
+                'Set fso = CreateObject("Scripting.FileSystemObject")',
+                'baseDir = fso.GetParentFolderName(WScript.ScriptFullName)',
+                'mode = "tray"',
+                'If WScript.Arguments.Count >= 1 Then mode = LCase(WScript.Arguments(0))',
+                'cfg = "C:\ProgramData\ITAssetAgent\config.json"',
+                'If WScript.Arguments.Count >= 2 Then cfg = WScript.Arguments(1)',
+                'psExe = fso.BuildPath(fso.GetSpecialFolder(1), "WindowsPowerShell\v1.0\powershell.exe")',
+                'If Not fso.FileExists(psExe) Then psExe = "powershell.exe"',
+                'waitExit = False',
+                'If mode = "daemon" Then',
+                '    cmd = """" & psExe & """ -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & baseDir & "\ITAssetAgent.ps1"" -Mode Daemon -ConfigPath """ & cfg & """"',
+                '    waitExit = True',
+                'ElseIf mode = "once" Then',
+                '    cmd = """" & psExe & """ -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & baseDir & "\ITAssetAgent.ps1"" -Mode Once -ConfigPath """ & cfg & """"',
+                '    waitExit = True',
+                'Else',
+                '    cmd = """" & psExe & """ -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & baseDir & "\ITAssetAgentTray.ps1"""',
+                'End If',
+                'CreateObject("WScript.Shell").Run cmd, 0, waitExit'
+            )
+            [IO.File]::WriteAllText($launcherVbs, ($vbsLines -join "`r`n"), [System.Text.Encoding]::ASCII)
+        } catch {}
+    }
+
+    # 2. Compile tiny native Win32 GUI (WindowsApplication) launcher so Windows never allocates a console / Windows Terminal window
+    if (-not (Test-Path -LiteralPath $launcherExe)) {
+        try {
+            $csCode = @"
+using System;
+using System.Diagnostics;
+using System.IO;
+
+public static class ITAssetAgentLauncherProgram {
+    [STAThread]
+    public static int Main(string[] args) {
+        try {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string mode = (args != null && args.Length > 0) ? args[0] : "tray";
+            string sysDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string psExe = Path.Combine(sysDir, @"WindowsPowerShell\v1.0\powershell.exe");
+            if (!File.Exists(psExe)) psExe = "powershell.exe";
+
+            string scriptArgs;
+            bool waitExit = false;
+            if (string.Equals(mode, "daemon", StringComparison.OrdinalIgnoreCase)) {
+                string script = Path.Combine(baseDir, "ITAssetAgent.ps1");
+                string cfg = (args != null && args.Length > 1 && !string.IsNullOrWhiteSpace(args[1])) ? args[1] : @"C:\ProgramData\ITAssetAgent\config.json";
+                scriptArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\" -Mode Daemon -ConfigPath \"" + cfg + "\"";
+                waitExit = true;
+            } else if (string.Equals(mode, "once", StringComparison.OrdinalIgnoreCase)) {
+                string script = Path.Combine(baseDir, "ITAssetAgent.ps1");
+                string cfg = (args != null && args.Length > 1 && !string.IsNullOrWhiteSpace(args[1])) ? args[1] : @"C:\ProgramData\ITAssetAgent\config.json";
+                scriptArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\" -Mode Once -ConfigPath \"" + cfg + "\"";
+                waitExit = true;
+            } else {
+                string script = Path.Combine(baseDir, "ITAssetAgentTray.ps1");
+                scriptArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"";
+            }
+
+            var psi = new ProcessStartInfo {
+                FileName = psExe,
+                Arguments = scriptArgs,
+                WorkingDirectory = baseDir,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using (var proc = Process.Start(psi)) {
+                if (waitExit && proc != null) {
+                    proc.WaitForExit();
+                    return proc.ExitCode;
+                }
+            }
+            return 0;
+        } catch {
+            return 1;
+        }
+    }
+}
+"@
+            Add-Type -TypeDefinition $csCode -OutputAssembly $launcherExe -OutputType WindowsApplication -ErrorAction Stop | Out-Null
+        } catch {
+            Write-AgentLog "Khong the bien dich ITAssetAgentLauncher.exe (dung wscript fallback): $($_.Exception.Message)" "WARN"
+        }
+    }
+
+    $hasExe = Test-Path -LiteralPath $launcherExe
+    $wscriptExe = Join-Path ([Environment]::SystemDirectory) "wscript.exe"
+    if (-not (Test-Path -LiteralPath $wscriptExe)) { $wscriptExe = "wscript.exe" }
+
+    # 3. Auto-migrate Scheduled Tasks on existing endpoints (fixes blank CMD/PowerShell window on reboot via OTA)
+    if ($UpgradeTasks) {
+        try {
+            $trayTask = Get-ScheduledTask -TaskName "ITAssetManagementAgentTray" -ErrorAction SilentlyContinue
+            if ($trayTask) {
+                $curExec = [string]($trayTask.Actions | Select-Object -First 1).Execute
+                if ($curExec -match "powershell|pwsh" -or ($hasExe -and $curExec -notmatch "ITAssetAgentLauncher\.exe")) {
+                    $trayAction = if ($hasExe) {
+                        New-ScheduledTaskAction -Execute $launcherExe -Argument "tray" -WorkingDirectory $ScriptDir
+                    } else {
+                        New-ScheduledTaskAction -Execute $wscriptExe -Argument "//B //Nologo `"$launcherVbs`" tray" -WorkingDirectory $ScriptDir
+                    }
+                    Set-ScheduledTask -TaskName "ITAssetManagementAgentTray" -Action $trayAction -ErrorAction Stop | Out-Null
+                    Write-AgentLog "Da nang cap Scheduled Task ITAssetManagementAgentTray sang che do GUI an (khong hien cua so CMD/PowerShell)."
+                }
+            }
+        } catch {}
+
+        try {
+            $daemonTask = Get-ScheduledTask -TaskName "ITAssetManagementAgent" -ErrorAction SilentlyContinue
+            if ($daemonTask) {
+                $curExec = [string]($daemonTask.Actions | Select-Object -First 1).Execute
+                if ($curExec -match "powershell|pwsh" -or ($hasExe -and $curExec -notmatch "ITAssetAgentLauncher\.exe")) {
+                    $daemonAction = if ($hasExe) {
+                        New-ScheduledTaskAction -Execute $launcherExe -Argument "daemon `"$ConfigPath`"" -WorkingDirectory $ScriptDir
+                    } else {
+                        New-ScheduledTaskAction -Execute $wscriptExe -Argument "//B //Nologo `"$launcherVbs`" daemon `"$ConfigPath`"" -WorkingDirectory $ScriptDir
+                    }
+                    Set-ScheduledTask -TaskName "ITAssetManagementAgent" -Action $daemonAction -ErrorAction Stop | Out-Null
+                    Write-AgentLog "Da nang cap Scheduled Task ITAssetManagementAgent sang ITAssetAgentLauncher."
+                }
+            }
+        } catch {}
+    }
+
+    return @{
+        HasExe      = $hasExe
+        LauncherExe = $launcherExe
+        LauncherVbs = $launcherVbs
+        WScriptExe  = $wscriptExe
+    }
+}
+
 function Invoke-AgentSelfUpdate {
     param(
         $Config,
@@ -858,12 +1016,15 @@ function Invoke-AgentSelfUpdate {
         } catch {}
     }
 
+    # Ensure silent Win32 GUI launcher & migrate any legacy powershell.exe Scheduled Tasks
+    try { Ensure-SilentLauncherAndTasks -UpgradeTasks $true | Out-Null } catch {}
+
     if ($RestartDaemon) {
         Write-AgentLog "Cap nhat OTA thanh cong len v$($bundle.version)! Dang khoi dong phien ban moi..."
         # Release singleton mutex BEFORE spawning the new daemon so handoff is seamless and never blocked by Task Scheduler IgnoreNew
         Release-DaemonMutex
-        $spawnArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptSelfPath`" -Mode Daemon -ConfigPath `"$ConfigPath`""
-        Start-Process -FilePath "powershell.exe" -ArgumentList $spawnArgs -WindowStyle Hidden | Out-Null
+        $spawnArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptSelfPath`" -Mode Daemon -ConfigPath `"$ConfigPath`""
+        Start-HiddenPowerShell -Arguments $spawnArgs | Out-Null
     } else {
         Write-AgentLog "Cap nhat OTA thanh cong len v$($bundle.version) (Mode=Once)."
     }
@@ -881,7 +1042,7 @@ function Send-Heartbeat {
     $usage = Get-CurrentUsage
     $body = [ordered]@{
         ipAddress      = if ($nic) { $nic.ipAddress } else { $null }
-        agentVersion   = if ($Config.AgentVersion) { $Config.AgentVersion } else { "1.6.0-ps" }
+        agentVersion   = if ($Config.AgentVersion) { $Config.AgentVersion } else { "1.7.0-ps" }
         scriptSha256   = $LocalScriptSha256
         traySha256     = $LocalTraySha256
         cpuLoadPercent = $usage.cpu
@@ -944,7 +1105,8 @@ try {
         }
     } catch {}
 
-    Write-AgentLog "Khoi dong ITAssetAgent Daemon v$(if ($cfg.AgentVersion) { $cfg.AgentVersion } else { '1.6.0-ps' }) (Server=$baseUrl)..."
+    try { Ensure-SilentLauncherAndTasks -UpgradeTasks $true | Out-Null } catch {}
+    Write-AgentLog "Khoi dong ITAssetAgent Daemon v$(if ($cfg.AgentVersion) { $cfg.AgentVersion } else { '1.7.0-ps' }) (Server=$baseUrl)..."
     $heartbeatSec = if ($cfg.HeartbeatIntervalSec) { [int]$cfg.HeartbeatIntervalSec } else { 120 }
     $snapshotSec = if ($cfg.SnapshotIntervalSec) { [int]$cfg.SnapshotIntervalSec } else { 1800 }
     $lastSnapTime = [datetime]::MinValue

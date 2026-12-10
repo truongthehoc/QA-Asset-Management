@@ -82,4 +82,33 @@
   body {
     background: #fff !important;
   }
+  body:has(.modal-printable-active) > #root {
+    display: none !important;
+  }
+  body:has(.modal-printable-active) .modal-printable-active {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+  body:has(.modal-printable-active) .modal-printable-box {
+    max-width: 100% !important;
+    width: 100% !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    overflow: visible !important;
+  }
+  body:has(.modal-printable-active) .modal-printable-header {
+    display: none !important;
+  }
+  body:has(.modal-printable-active) .modal-printable-body {
+    max-height: none !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
 }

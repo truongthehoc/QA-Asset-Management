@@ -22,13 +22,14 @@ import {
   ChevronUp,
   Cpu,
   Network,
+  Paperclip,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, downloadAuthorizedFile } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useDialog } from '../contexts/DialogContext';
-import { AssetQrLabel, QrLabelConfig } from '../components/AssetQrLabel';
-import { HandoverReceipt, ReceiptData } from '../components/HandoverReceipt';
+import { QrLabelConfig, QrLabelPrintModal } from '../components/AssetQrLabel';
+import { HandoverReceiptModal, ReceiptData } from '../components/HandoverReceipt';
 import { CurrencyInput, DateInputVN } from '../components/FormInputs';
 import { TablePagination, usePagination } from '../components/TablePagination';
 import {
@@ -1289,6 +1290,35 @@ export const AssetDetailPage: React.FC = () => {
                 ) : (
                   transfersPg.paginated.map((tr: any, idx: number) => {
                     const isReturn = !tr.toDepartmentId && (!tr.toUserName || tr.toUserName === 'Kho IT');
+                    const docCount = tr.documents?.length || 0;
+                    const openTrModal = () =>
+                      setReceipt({
+                        kind: isReturn ? 'RETURN' : 'TRANSFER',
+                        code: tr.transferCode,
+                        date: tr.transferDate || tr.createdAt,
+                        recordId: tr.id,
+                        recordType: 'transfer',
+                        documents: tr.documents || [],
+                        companyName: qrConfig?.labelTitle,
+                        orgInfo,
+                        docTemplate,
+                        asset: {
+                          assetCode: asset.assetCode,
+                          name: asset.name,
+                          assetTypeName: asset.assetType?.name,
+                          serialNumber: asset.serialNumber,
+                          manufacturer: asset.manufacturer,
+                          model: asset.model,
+                        },
+                        fromDepartment: tr.fromDepartment?.name || docTemplate?.departmentSubtitle || 'Phòng Công nghệ Thông tin',
+                        toDepartment: isReturn
+                          ? (docTemplate?.departmentSubtitle || 'Phòng Công nghệ Thông tin')
+                          : tr.toDepartment?.name || '—',
+                        handoverBy: tr.handoverBy || '',
+                        receivedBy: tr.receivedBy || '',
+                        reason: tr.reason,
+                        notes: tr.notes || undefined,
+                      });
                     return (
                       <tr key={tr.id} className="hover:bg-slate-50/70">
                         <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{transfersPg.startIndex + idx + 1}</td>
@@ -1298,39 +1328,29 @@ export const AssetDetailPage: React.FC = () => {
                         <td className="td-cell text-xs">{tr.reason}</td>
                         <td className="td-cell text-xs">{formatDate(tr.transferDate)}</td>
                         <td className="td-cell text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setReceipt({
-                                kind: isReturn ? 'RETURN' : 'TRANSFER',
-                                code: tr.transferCode,
-                                date: tr.transferDate || tr.createdAt,
-                                companyName: qrConfig?.labelTitle,
-                                orgInfo,
-                                docTemplate,
-                                asset: {
-                                  assetCode: asset.assetCode,
-                                  name: asset.name,
-                                  assetTypeName: asset.assetType?.name,
-                                  serialNumber: asset.serialNumber,
-                                  manufacturer: asset.manufacturer,
-                                  model: asset.model,
-                                },
-                                fromDepartment: tr.fromDepartment?.name || docTemplate?.departmentSubtitle || 'Phòng Công nghệ Thông tin',
-                                toDepartment: isReturn
-                                  ? (docTemplate?.departmentSubtitle || 'Phòng Công nghệ Thông tin')
-                                  : tr.toDepartment?.name || '—',
-                                handoverBy: tr.handoverBy || '',
-                                receivedBy: tr.receivedBy || '',
-                                reason: tr.reason,
-                                notes: tr.notes || undefined,
-                              })
-                            }
-                            className="btn-secondary px-2.5 py-1 text-xs"
-                            title="Xem & In biên bản"
-                          >
-                            <Printer className="w-3.5 h-3.5" /> Biên bản
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={openTrModal}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-xs ${
+                                docCount > 0
+                                  ? 'bg-sky-50 border-sky-200 text-brand font-medium'
+                                  : 'bg-white border-line text-ink-muted hover:text-brand'
+                              }`}
+                              title={docCount > 0 ? `${docCount} tệp đính kèm` : 'Đính kèm tệp chứng từ'}
+                            >
+                              <Paperclip className="w-3.5 h-3.5" />
+                              <span className="tabular-nums">{docCount > 0 ? docCount : '+'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={openTrModal}
+                              className="btn-secondary px-2.5 py-1 text-xs"
+                              title="Xem & In biên bản khổ A4"
+                            >
+                              <Printer className="w-3.5 h-3.5" /> Biên bản
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1367,49 +1387,70 @@ export const AssetDetailPage: React.FC = () => {
                 {assignmentsPg.totalItems === 0 ? (
                   <tr><td colSpan={7} className="td-cell text-center text-ink-muted py-6">Chưa có lịch sử bàn giao.</td></tr>
                 ) : (
-                  assignmentsPg.paginated.map((asg: any, idx: number) => (
-                    <tr key={asg.id} className="hover:bg-slate-50/70">
-                      <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{assignmentsPg.startIndex + idx + 1}</td>
-                      <td className="td-cell font-mono text-xs font-semibold">{asg.assignmentCode}</td>
-                      <td className="td-cell text-xs">{asg.department?.name || '—'}</td>
-                      <td className="td-cell text-xs font-medium">{asg.assigneeName}</td>
-                      <td className="td-cell text-xs">{asg.handoverBy} → {asg.receivedBy}</td>
-                      <td className="td-cell text-xs">{formatDate(asg.handoverDate)}</td>
-                      <td className="td-cell text-right">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setReceipt({
-                              kind: 'HANDOVER',
-                              code: asg.assignmentCode,
-                              date: asg.handoverDate || asg.createdAt,
-                              companyName: qrConfig?.labelTitle,
-                              orgInfo,
-                              docTemplate,
-                              asset: {
-                                assetCode: asset.assetCode,
-                                name: asset.name,
-                                assetTypeName: asset.assetType?.name,
-                                serialNumber: asset.serialNumber,
-                                manufacturer: asset.manufacturer,
-                                model: asset.model,
-                              },
-                              fromDepartment: docTemplate?.departmentSubtitle || 'Phòng Công nghệ Thông tin',
-                              toDepartment: asg.department?.name || '—',
-                              handoverBy: asg.handoverBy || '',
-                              receivedBy: asg.receivedBy || '',
-                              reason: 'Cấp phát / Bàn giao tài sản cho đơn vị sử dụng',
-                              notes: asg.notes || undefined,
-                            })
-                          }
-                          className="btn-secondary px-2.5 py-1 text-xs"
-                          title="Xem & In biên bản"
-                        >
-                          <Printer className="w-3.5 h-3.5" /> Biên bản
-                        </button>
-                      </td>
-                    </tr>
-                  ))
+                  assignmentsPg.paginated.map((asg: any, idx: number) => {
+                    const docCount = asg.documents?.length || 0;
+                    const openAsgModal = () =>
+                      setReceipt({
+                        kind: 'HANDOVER',
+                        code: asg.assignmentCode,
+                        date: asg.handoverDate || asg.createdAt,
+                        recordId: asg.id,
+                        recordType: 'assignment',
+                        documents: asg.documents || [],
+                        companyName: qrConfig?.labelTitle,
+                        orgInfo,
+                        docTemplate,
+                        asset: {
+                          assetCode: asset.assetCode,
+                          name: asset.name,
+                          assetTypeName: asset.assetType?.name,
+                          serialNumber: asset.serialNumber,
+                          manufacturer: asset.manufacturer,
+                          model: asset.model,
+                        },
+                        fromDepartment: docTemplate?.departmentSubtitle || 'Phòng Công nghệ Thông tin',
+                        toDepartment: asg.department?.name || '—',
+                        handoverBy: asg.handoverBy || '',
+                        receivedBy: asg.receivedBy || '',
+                        reason: 'Cấp phát / Bàn giao tài sản cho đơn vị sử dụng',
+                        notes: asg.notes || undefined,
+                      });
+                    return (
+                      <tr key={asg.id} className="hover:bg-slate-50/70">
+                        <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{assignmentsPg.startIndex + idx + 1}</td>
+                        <td className="td-cell font-mono text-xs font-semibold">{asg.assignmentCode}</td>
+                        <td className="td-cell text-xs">{asg.department?.name || '—'}</td>
+                        <td className="td-cell text-xs font-medium">{asg.assigneeName}</td>
+                        <td className="td-cell text-xs">{asg.handoverBy} → {asg.receivedBy}</td>
+                        <td className="td-cell text-xs">{formatDate(asg.handoverDate)}</td>
+                        <td className="td-cell text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={openAsgModal}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-xs ${
+                                docCount > 0
+                                  ? 'bg-sky-50 border-sky-200 text-brand font-medium'
+                                  : 'bg-white border-line text-ink-muted hover:text-brand'
+                              }`}
+                              title={docCount > 0 ? `${docCount} tệp đính kèm` : 'Đính kèm tệp chứng từ'}
+                            >
+                              <Paperclip className="w-3.5 h-3.5" />
+                              <span className="tabular-nums">{docCount > 0 ? docCount : '+'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={openAsgModal}
+                              className="btn-secondary px-2.5 py-1 text-xs"
+                              title="Xem & In biên bản khổ A4"
+                            >
+                              <Printer className="w-3.5 h-3.5" /> Biên bản
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1631,49 +1672,24 @@ export const AssetDetailPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* QR Modal */}
-      <Modal open={qrOpen} onClose={() => setQrOpen(false)} title="Tem nhãn mã QR tài sản" maxWidth="max-w-sm">
-        {(() => {
-          const qrUrl = `${window.location.origin}/qr/${encodeURIComponent(asset.assetCode)}`;
-          return (
-            <div className="text-center space-y-4">
-              <AssetQrLabel asset={asset} config={qrConfig} />
-              <div className="no-print text-[11px] text-ink-muted space-y-1">
-                <div>Quét bằng camera điện thoại để xem ngay thẻ thông tin tài sản.</div>
-                <a href={qrUrl} target="_blank" rel="noreferrer" className="text-brand hover:underline font-medium inline-block">
-                  Mở trang xem trước tem QR ↗
-                </a>
-              </div>
-              <div className="no-print flex justify-center gap-2">
-                <button onClick={() => window.print()} className="btn-primary"><Printer className="w-4 h-4" /> In tem QR</button>
-                <button onClick={() => setQrOpen(false)} className="btn-secondary">Đóng</button>
-              </div>
-            </div>
-          );
-        })()}
-      </Modal>
+      {/* QR Thermal Label Print Modal (Brother QL-800 & thermal label printers) */}
+      <QrLabelPrintModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        asset={asset}
+        config={qrConfig}
+      />
 
-      {/* Printable Handover / Transfer / Return Receipt Modal */}
-      <Modal
-        open={!!receipt}
+      {/* Printable Fixed-A4 Handover / Transfer / Return Receipt & Attachments Modal */}
+      <HandoverReceiptModal
+        receipt={receipt}
         onClose={() => setReceipt(null)}
-        title={receipt ? `Biên bản chứng từ — ${receipt.code}` : 'Biên bản bàn giao / điều chuyển'}
-        maxWidth="max-w-4xl"
-      >
-        {receipt && (
-          <div className="space-y-4">
-            <div className="no-print flex justify-end gap-2">
-              <button type="button" onClick={() => window.print()} className="btn-primary">
-                <Printer className="w-4 h-4" /> In biên bản / Lưu PDF
-              </button>
-              <button type="button" onClick={() => setReceipt(null)} className="btn-secondary">
-                Đóng
-              </button>
-            </div>
-            <HandoverReceipt data={receipt} />
-          </div>
-        )}
-      </Modal>
+        canManageAttachments={can('transfers.manage')}
+        onDocumentsChanged={(nextDocs) => {
+          setReceipt((prev) => (prev ? { ...prev, documents: nextDocs } : prev));
+          load();
+        }}
+      />
     </div>
   );
 };

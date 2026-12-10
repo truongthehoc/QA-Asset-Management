@@ -14,7 +14,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "Unregister-ScheduledTask -TaskName 'ITAssetManagementAgent' -Confirm:$false -ErrorAction SilentlyContinue;" ^
   "Stop-ScheduledTask -TaskName 'ITAssetManagementAgentTray' -ErrorAction SilentlyContinue;" ^
   "Unregister-ScheduledTask -TaskName 'ITAssetManagementAgentTray' -Confirm:$false -ErrorAction SilentlyContinue;" ^
-  "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -match 'ITAssetAgent' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+  "Get-CimInstance Win32_Process -Filter \"Name='ITAssetAgentLauncher.exe' OR Name='wscript.exe' OR Name='powershell.exe' OR Name='pwsh.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'ITAssetAgentLauncher.exe' -or $_.CommandLine -match 'ITAssetAgent' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 
 if exist "C:\Program Files\ITAssetAgent" rmdir /S /Q "C:\Program Files\ITAssetAgent"
 echo Da go cai dat thanh cong! (File cau hinh tai C:\ProgramData\ITAssetAgent duoc giu lai de tham khao).

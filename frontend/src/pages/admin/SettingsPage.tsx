@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { PageHeader, Badge } from '../../components/UiPrimitives';
-import { AssetQrLabel, QR_FIELD_OPTIONS } from '../../components/AssetQrLabel';
+import { AssetQrLabel, QR_FIELD_OPTIONS, THERMAL_LABEL_PRESETS, resolvePresetDimensions } from '../../components/AssetQrLabel';
 import { BUILD_VERSION } from '../../version';
 
 const DOC_HEADER_FIELD_OPTIONS: Array<{ key: string; label: string }> = [
@@ -110,7 +110,7 @@ const GROUP_LIST: GroupConfig[] = [
 interface FieldMeta {
   label: string;
   help: string;
-  kind: 'text' | 'number' | 'boolean' | 'padding' | 'keywords' | 'pattern' | 'qr_size' | 'qr_fields' | 'logo' | 'doc_fields';
+  kind: 'text' | 'number' | 'boolean' | 'padding' | 'keywords' | 'pattern' | 'qr_size' | 'qr_preset' | 'qr_fields' | 'logo' | 'doc_fields';
   unit?: string;
   min?: number;
   max?: number;
@@ -203,9 +203,14 @@ const FIELD_META: Record<string, FieldMeta> = {
     help: 'Tên công ty hoặc nhãn chung in phía trên mã QR (để trống nếu không muốn hiển thị).',
     kind: 'text',
   },
+  'qr.paper_preset': {
+    label: 'Khổ giấy máy in tem mặc định (Brother QL-800 / Tem nhiệt)',
+    help: 'Khổ cuộn nhãn mặc định khi mở hộp thoại in tem QR (người dùng vẫn có thể đổi nhanh khi in).',
+    kind: 'qr_preset',
+  },
   'qr.size_px': {
-    label: 'Kích thước mã QR khi in tem',
-    help: 'Chọn kích thước phù hợp với khổ giấy in tem nhãn tài sản của đơn vị.',
+    label: 'Kích thước mã QR trên thẻ tra cứu',
+    help: 'Chọn kích thước hiển thị mã QR tương ứng.',
     kind: 'qr_size',
   },
   'qr.fields': {
@@ -630,6 +635,18 @@ export const SettingsPage: React.FC = () => {
                               <option value="5">5 chữ số</option>
                               <option value="6">6 chữ số</option>
                             </select>
+                          ) : meta.kind === 'qr_preset' ? (
+                            <select
+                              value={val || 'brother-62x29'}
+                              onChange={(e) => updateValue(s.key, e.target.value)}
+                              className="input-field max-w-[380px] text-xs"
+                            >
+                              {THERMAL_LABEL_PRESETS.filter((p) => p.id !== 'custom').map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.label}
+                                </option>
+                              ))}
+                            </select>
                           ) : meta.kind === 'qr_size' ? (
                             <select
                               value={val || '180'}
@@ -915,34 +932,43 @@ export const SettingsPage: React.FC = () => {
                   </div>
                 );
               })()}
-              {selectedGroup === 'QR_LABEL' && (
-                <div className="px-5 py-5 bg-[#E6F4F9]/50 border-t border-line flex flex-col items-center gap-2.5">
-                  <div className="text-xs font-medium text-ink-secondary">
-                    Xem trước tem mã QR theo cấu hình hiện tại:
+              {selectedGroup === 'QR_LABEL' && (() => {
+                const presetId = draft['qr.paper_preset'] || 'brother-62x29';
+                const dims = resolvePresetDimensions(presetId);
+                return (
+                  <div className="px-5 py-5 bg-[#E6F4F9]/50 border-t border-line flex flex-col items-center gap-2.5">
+                    <div className="text-xs font-medium text-ink-secondary">
+                      Xem trước tem mã QR theo khổ giấy mặc định ({dims.widthMm} × {dims.heightMm} mm):
+                    </div>
+                    <div className="bg-white p-1 rounded shadow-xs">
+                      <AssetQrLabel
+                        asset={{
+                          assetCode: codePreview,
+                          name: 'Máy tính trạm Dell OptiPlex 7010',
+                          assetType: { name: 'Máy tính để bàn (Desktop)' },
+                          serialNumber: 'DL-7010-98234',
+                          usingDepartment: { name: 'Phòng Công nghệ Thông tin' },
+                          assignedEmployee: { code: 'NV001', fullName: 'Nguyễn Văn A' },
+                          location: { name: 'Tầng 3 - Văn phòng' },
+                          handoverDate: new Date().toISOString(),
+                          purchase: { warrantyEndDate: new Date(Date.now() + 365 * 86400_000).toISOString() },
+                        }}
+                        config={{
+                          labelTitle: draft['qr.label_title'] ?? 'TÀI SẢN',
+                          sizePx: Number(draft['qr.size_px']) || 180,
+                          paperPreset: presetId,
+                          widthMm: dims.widthMm,
+                          heightMm: dims.heightMm,
+                          fields: (draft['qr.fields'] || '')
+                            .split(',')
+                            .map((x) => x.trim())
+                            .filter(Boolean),
+                        }}
+                      />
+                    </div>
                   </div>
-                  <AssetQrLabel
-                    asset={{
-                      assetCode: codePreview,
-                      name: 'Máy tính trạm Dell OptiPlex 7010',
-                      assetType: { name: 'Máy tính để bàn (Desktop)' },
-                      serialNumber: 'DL-7010-98234',
-                      usingDepartment: { name: 'Phòng Công nghệ Thông tin' },
-                      assignedEmployee: { code: 'NV001', fullName: 'Nguyễn Văn A' },
-                      location: { name: 'Tầng 3 - Văn phòng' },
-                      handoverDate: new Date().toISOString(),
-                      purchase: { warrantyEndDate: new Date(Date.now() + 365 * 86400_000).toISOString() },
-                    }}
-                    config={{
-                      labelTitle: draft['qr.label_title'] ?? 'TÀI SẢN',
-                      sizePx: Number(draft['qr.size_px']) || 180,
-                      fields: (draft['qr.fields'] || '')
-                        .split(',')
-                        .map((x) => x.trim())
-                        .filter(Boolean),
-                    }}
-                  />
-                </div>
-              )}
+                );
+              })()}
             </div>
           )}
         </div>

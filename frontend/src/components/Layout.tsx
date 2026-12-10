@@ -322,7 +322,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       );
       const cd = String(res.headers?.['content-disposition'] || '');
       const match = cd.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
-      const fallbackName = agentQuickInfo?.filename || `ITAssetAgent-Setup-v${agentQuickInfo?.version || '1.6.0-ps'}.bat`;
+      const fallbackName = agentQuickInfo?.filename || `ITAssetAgent-Setup-v${agentQuickInfo?.version || '1.7.0-ps'}.bat`;
       const downloadName = match?.[1] ? decodeURIComponent(match[1].replace(/"/g, '').trim()) : fallbackName;
 
       const blobUrl = URL.createObjectURL(res.data);
@@ -337,7 +337,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       pushToast(
         {
           kind: 'agent-ok',
-          title: `Đã tải Agent mới nhất (v${agentQuickInfo?.version || '1.6.0-ps'})`,
+          title: `Đã tải Agent mới nhất (v${agentQuickInfo?.version || '1.7.0-ps'})`,
           desc: `Tệp ${downloadName} đã sẵn sàng. Chạy bằng quyền Administrator trên máy Windows để cài đặt.`,
         },
         4500,
@@ -352,8 +352,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       setAgentQuickInfo((prev) => ({
         available: false,
         status: payload?.status || prev?.status || 'EXPIRED',
-        version: payload?.version || prev?.version || '1.6.0-ps',
-        filename: prev?.filename || `ITAssetAgent-Setup-v${payload?.version || prev?.version || '1.6.0-ps'}.bat`,
+        version: payload?.version || prev?.version || '1.7.0-ps',
+        filename: prev?.filename || `ITAssetAgent-Setup-v${payload?.version || prev?.version || '1.7.0-ps'}.bat`,
         tokenName: prev?.tokenName || null,
         expiresAt: payload?.expiresAt || prev?.expiresAt || null,
         daysRemaining: 0,

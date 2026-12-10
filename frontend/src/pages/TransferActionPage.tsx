@@ -15,11 +15,15 @@ import {
   HardDrive,
   FileText,
   Plus,
+  Paperclip,
+  Upload,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { PageHeader, AssetStatusBadge } from '../components/UiPrimitives';
-import { HandoverReceipt, ReceiptData } from '../components/HandoverReceipt';
+import { HandoverReceipt, ReceiptData, ReceiptAttachment, TransferAttachmentsBox } from '../components/HandoverReceipt';
+import { formatBytes } from '../utils/format';
+import { printA4Element } from '../utils/print';
 
 const QUICK_TRANSFER_REASONS = [
   'Điều chuyển nhân sự',
@@ -36,7 +40,7 @@ const QUICK_RETURN_REASONS = [
 ];
 
 export const TransferActionPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialAssetId = searchParams.get('assetId') || '';
@@ -48,6 +52,9 @@ export const TransferActionPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const receiptPrintRef = useRef<HTMLDivElement>(null);
+  const pendingFileInputRef = useRef<HTMLInputElement>(null);
 
   const [mode, setMode] = useState<'HANDOVER' | 'TRANSFER' | 'RETURN'>(
     initialModeParam === 'TRANSFER'
@@ -255,6 +262,7 @@ export const TransferActionPage: React.FC = () => {
 
   const handleResetForNew = () => {
     setReceipt(null);
+    setPendingFiles([]);
     setAssetQuery('');
     setEmpQuery('');
     setForm({
@@ -287,6 +295,23 @@ export const TransferActionPage: React.FC = () => {
       return;
     }
 
+    const uploadAttachedFiles = async (recordType: 'transfer' | 'assignment', recordId: string) => {
+      if (pendingFiles.length === 0) return [] as ReceiptAttachment[];
+      const url =
+        recordType === 'assignment'
+          ? `/transfers/assignments/${recordId}/documents`
+          : `/transfers/${recordId}/documents`;
+      const uploaded: ReceiptAttachment[] = [];
+      for (const file of pendingFiles) {
+        const fd = new FormData();
+        fd.append('file', file);
+        const docRes = await api.post(url, fd);
+        if (docRes.data) uploaded.push(docRes.data);
+      }
+      setPendingFiles([]);
+      return uploaded;
+    };
+
     const currentUserDeptName =
       departments.find((d) => d.id === user?.departmentId)?.name ||
       meta.docTemplate?.departmentSubtitle ||
@@ -307,10 +332,20 @@ export const TransferActionPage: React.FC = () => {
           notes: form.notes.trim() || undefined,
         });
         const rec = res.data;
+        let uploadedDocs: ReceiptAttachment[] = [];
+        let uploadWarn = '';
+        try {
+          uploadedDocs = await uploadAttachedFiles('assignment', rec.id);
+        } catch (uErr: any) {
+          uploadWarn = uErr.response?.data?.message || 'Một số tệp đính kèm chưa tải lên được.';
+        }
         setReceipt({
           kind: 'HANDOVER',
           code: rec.assignmentCode,
           date: rec.handoverDate || new Date().toISOString(),
+          recordId: rec.id,
+          recordType: 'assignment',
+          documents: uploadedDocs,
           companyName: meta.qrConfig?.labelTitle,
           orgInfo: meta.orgInfo,
           docTemplate: meta.docTemplate,
@@ -329,7 +364,14 @@ export const TransferActionPage: React.FC = () => {
           reason: 'Cấp phát / Bàn giao tài sản cho đơn vị sử dụng',
           notes: rec.notes || undefined,
         });
-        setNotice({ type: 'ok', text: `Đã lập biên bản bàn giao ${rec.assignmentCode} thành công.` });
+        setNotice(
+          uploadWarn
+            ? { type: 'err', text: `Đã lập phiếu ${rec.assignmentCode}, nhưng lỗi tải file: ${uploadWarn}` }
+            : {
+                type: 'ok',
+                text: `Đã lập biên bản bàn giao ${rec.assignmentCode} thành công${uploadedDocs.length ? ` (đính kèm ${uploadedDocs.length} tệp)` : ''}.`,
+              },
+        );
       } else if (mode === 'RETURN') {
         const res = await api.post('/transfers', {
           assetId: selectedAsset.id,
@@ -340,10 +382,20 @@ export const TransferActionPage: React.FC = () => {
           notes: form.notes.trim() || undefined,
         });
         const rec = res.data;
+        let uploadedDocs: ReceiptAttachment[] = [];
+        let uploadWarn = '';
+        try {
+          uploadedDocs = await uploadAttachedFiles('transfer', rec.id);
+        } catch (uErr: any) {
+          uploadWarn = uErr.response?.data?.message || 'Một số tệp đính kèm chưa tải lên được.';
+        }
         setReceipt({
           kind: 'RETURN',
           code: rec.transferCode,
           date: rec.transferDate || new Date().toISOString(),
+          recordId: rec.id,
+          recordType: 'transfer',
+          documents: uploadedDocs,
           companyName: meta.qrConfig?.labelTitle,
           orgInfo: meta.orgInfo,
           docTemplate: meta.docTemplate,
@@ -362,7 +414,12 @@ export const TransferActionPage: React.FC = () => {
           reason: rec.reason,
           notes: rec.notes || undefined,
         });
-        setNotice({ type: 'err', text: `Đã lập biên bản thu hồi ${rec.transferCode} — tài sản đã chuyển về Kho IT.` });
+        setNotice({
+          type: uploadWarn ? 'err' : 'ok',
+          text: uploadWarn
+            ? `Đã thu hồi ${rec.transferCode}, nhưng lỗi tải file: ${uploadWarn}`
+            : `Đã lập biên bản thu hồi ${rec.transferCode} — tài sản đã chuyển về Kho IT${uploadedDocs.length ? ` (đính kèm ${uploadedDocs.length} tệp)` : ''}.`,
+        });
       } else {
         const res = await api.post('/transfers', {
           assetId: selectedAsset.id,
@@ -377,10 +434,20 @@ export const TransferActionPage: React.FC = () => {
           notes: form.notes.trim() || undefined,
         });
         const rec = res.data;
+        let uploadedDocs: ReceiptAttachment[] = [];
+        let uploadWarn = '';
+        try {
+          uploadedDocs = await uploadAttachedFiles('transfer', rec.id);
+        } catch (uErr: any) {
+          uploadWarn = uErr.response?.data?.message || 'Một số tệp đính kèm chưa tải lên được.';
+        }
         setReceipt({
           kind: 'TRANSFER',
           code: rec.transferCode,
           date: rec.transferDate || new Date().toISOString(),
+          recordId: rec.id,
+          recordType: 'transfer',
+          documents: uploadedDocs,
           companyName: meta.qrConfig?.labelTitle,
           orgInfo: meta.orgInfo,
           docTemplate: meta.docTemplate,
@@ -399,7 +466,14 @@ export const TransferActionPage: React.FC = () => {
           reason: rec.reason,
           notes: rec.notes || undefined,
         });
-        setNotice({ type: 'ok', text: `Đã lập biên bản điều chuyển ${rec.transferCode} thành công.` });
+        setNotice(
+          uploadWarn
+            ? { type: 'err', text: `Đã lập phiếu ${rec.transferCode}, nhưng lỗi tải file: ${uploadWarn}` }
+            : {
+                type: 'ok',
+                text: `Đã lập biên bản điều chuyển ${rec.transferCode} thành công${uploadedDocs.length ? ` (đính kèm ${uploadedDocs.length} tệp)` : ''}.`,
+              },
+        );
       }
     } catch (err: any) {
       setNotice({ type: 'err', text: err.response?.data?.message || 'Không thể lập phiếu bàn giao / điều chuyển.' });
@@ -429,8 +503,12 @@ export const TransferActionPage: React.FC = () => {
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <button type="button" onClick={() => window.print()} className="btn-primary">
-              <Printer className="w-4 h-4" /> In biên bản / Lưu PDF
+            <button
+              type="button"
+              onClick={() => printA4Element(receiptPrintRef.current, `Bien-ban-${receipt.code}`)}
+              className="btn-primary"
+            >
+              <Printer className="w-4 h-4" /> In biên bản A4 / Lưu PDF
             </button>
             <button type="button" onClick={handleResetForNew} className="btn-secondary">
               <Plus className="w-4 h-4" /> Lập phiếu khác
@@ -457,7 +535,20 @@ export const TransferActionPage: React.FC = () => {
           </div>
         )}
 
-        <HandoverReceipt data={receipt} />
+        {receipt.recordId && receipt.recordType && (
+          <TransferAttachmentsBox
+            recordId={receipt.recordId}
+            recordType={receipt.recordType}
+            code={receipt.code}
+            documents={receipt.documents || []}
+            canManage={can('transfers.manage')}
+            onDocumentsChanged={(nextDocs) =>
+              setReceipt((prev) => (prev ? { ...prev, documents: nextDocs } : prev))
+            }
+          />
+        )}
+
+        <HandoverReceipt ref={receiptPrintRef} data={receipt} />
       </div>
     );
   }
@@ -856,6 +947,63 @@ export const TransferActionPage: React.FC = () => {
                 className="input-field"
                 placeholder="Ghi nhận tình trạng thiết bị, phụ kiện đi kèm (sạc, chuột, túi chống sốc...) nếu có"
               />
+            </div>
+
+            {/* File Attachments Picker */}
+            <div className="pt-1 border-t border-amber-200/60 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="label-field !mb-0 flex items-center gap-1.5">
+                  <Paperclip className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Tệp chứng từ đính kèm (tùy chọn — PDF, ảnh chụp/scan, Word, Excel)</span>
+                </label>
+                <input
+                  ref={pendingFileInputRef}
+                  type="file"
+                  multiple
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx"
+                  className="hidden"
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files || []);
+                    if (picked.length > 0) {
+                      setPendingFiles((prev) => [...prev, ...picked]);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => pendingFileInputRef.current?.click()}
+                  className="btn-secondary text-xs py-1.5 px-2.5 bg-white"
+                >
+                  <Upload className="w-3.5 h-3.5" /> Chọn file đính kèm
+                </button>
+              </div>
+
+              {pendingFiles.length > 0 ? (
+                <div className="divide-y divide-slate-100 rounded-lg border border-amber-200 bg-white overflow-hidden">
+                  {pendingFiles.map((f, idx) => (
+                    <div key={`${f.name}-${idx}`} className="px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="w-3.5 h-3.5 text-brand shrink-0" />
+                        <span className="font-medium text-ink-primary truncate">{f.name}</span>
+                        <span className="text-[11px] text-ink-muted shrink-0">({formatBytes(f.size)})</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-1 text-slate-400 hover:text-red-600 rounded"
+                        title="Bỏ tệp này"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-ink-muted">
+                  Có thể đính kèm ngay khi lập phiếu, hoặc in biên bản A4 ký xác nhận xong rồi đính kèm bản scan sau tại danh sách Bàn giao &amp; Điều chuyển.
+                </p>
+              )}
             </div>
           </div>
         </div>

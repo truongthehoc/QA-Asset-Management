@@ -195,11 +195,24 @@ export class AssetsService {
           orderBy: { uploadedAt: 'desc' },
         },
         assignments: {
-          include: { department: true },
+          include: {
+            department: true,
+            documents: {
+              include: { uploadedBy: { select: { fullName: true } } },
+              orderBy: { uploadedAt: 'desc' },
+            },
+          },
           orderBy: { handoverDate: 'desc' },
         },
         transfers: {
-          include: { fromDepartment: true, toDepartment: true },
+          include: {
+            fromDepartment: true,
+            toDepartment: true,
+            documents: {
+              include: { uploadedBy: { select: { fullName: true } } },
+              orderBy: { uploadedAt: 'desc' },
+            },
+          },
           orderBy: { transferDate: 'desc' },
         },
         maintenances: { orderBy: { receivedDate: 'desc' } },
@@ -491,11 +504,19 @@ export class AssetsService {
     const fullPath = path.join(uploadDir, storedName);
     fs.writeFileSync(fullPath, file.buffer);
 
+    let originalName = file.originalname;
+    try {
+      const decoded = Buffer.from(file.originalname, 'latin1').toString('utf8');
+      if (!decoded.includes('\uFFFD')) originalName = decoded;
+    } catch {
+      // keep original
+    }
+
     const doc = await this.prisma.assetDocument.create({
       data: {
         assetId,
         docType: docType || 'OTHER',
-        originalName: file.originalname,
+        originalName,
         storedName,
         mimeType: file.mimetype,
         sizeBytes: file.size,

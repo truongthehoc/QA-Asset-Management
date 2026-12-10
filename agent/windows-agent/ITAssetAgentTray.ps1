@@ -8,12 +8,58 @@
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
+# Detach & hide any attached console window immediately (prevents blank CMD/PowerShell/Terminal window)
+try {
+    Add-Type -Name "ITAMConsoleWin32" -Namespace "Win32" -MemberDefinition @"
+[DllImport("kernel32.dll")]
+public static extern IntPtr GetConsoleWindow();
+[DllImport("kernel32.dll")]
+public static extern bool FreeConsole();
+[DllImport("user32.dll")]
+public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+"@ -ErrorAction SilentlyContinue
+    $consoleHwnd = [Win32.ITAMConsoleWin32]::GetConsoleWindow()
+    if ($consoleHwnd -ne [IntPtr]::Zero) {
+        [void][Win32.ITAMConsoleWin32]::ShowWindow($consoleHwnd, 0)
+    }
+    [void][Win32.ITAMConsoleWin32]::FreeConsole()
+} catch {}
+
 $InstallDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DataDir = "C:\ProgramData\ITAssetAgent"
 $ConfigPath = Join-Path $DataDir "config.json"
 $StatusPath = Join-Path $DataDir "status.json"
 $LogFile = Join-Path $DataDir "logs\agent.log"
 $AgentScript = Join-Path $InstallDir "ITAssetAgent.ps1"
+$LauncherExe = Join-Path $InstallDir "ITAssetAgentLauncher.exe"
+
+function Invoke-SilentAgentSync {
+    try {
+        if (Test-Path -LiteralPath $LauncherExe) {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $LauncherExe
+            $psi.Arguments = "once `"$ConfigPath`""
+            $psi.WorkingDirectory = $InstallDir
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+            $p = [System.Diagnostics.Process]::Start($psi)
+            if ($p) { $p.WaitForExit() }
+            return
+        }
+        $psExe = Join-Path ([Environment]::SystemDirectory) "WindowsPowerShell\v1.0\powershell.exe"
+        if (-not (Test-Path -LiteralPath $psExe)) { $psExe = "powershell.exe" }
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $psExe
+        $psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$AgentScript`" -Mode Once -ConfigPath `"$ConfigPath`""
+        $psi.WorkingDirectory = $InstallDir
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+        $p = [System.Diagnostics.Process]::Start($psi)
+        if ($p) { $p.WaitForExit() }
+    } catch {}
+}
 
 # Ensure single Tray instance per user session
 $createdNew = $false
@@ -104,7 +150,7 @@ function Show-StatusDialog {
         $form.Refresh()
         [System.Windows.Forms.Application]::DoEvents()
         try {
-            Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$AgentScript`" -Mode Once -ConfigPath `"$ConfigPath`"" -Wait
+            Invoke-SilentAgentSync
         } finally {
             $txtInfo.Text = Format-StatusText
             $btnSync.Text = "Dong bo ngay"
@@ -160,7 +206,7 @@ $itemExit = $menu.Items.Add("An bieu tuong khay")
 $itemStatus.Add_Click({ Show-StatusDialog })
 $itemSync.Add_Click({
     $tray.ShowBalloonTip(2500, "IT Asset Agent", "Dang thu thap va dong bo cau hinh may tram...", [System.Windows.Forms.ToolTipIcon]::Info)
-    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$AgentScript`" -Mode Once -ConfigPath `"$ConfigPath`"" -Wait
+    Invoke-SilentAgentSync
     $st = Read-AgentStatus
     if ($st -and $st.status -eq "ONLINE") {
         $tray.ShowBalloonTip(3000, "IT Asset Agent", "Dong bo thanh cong! ($($st.agentUid))", [System.Windows.Forms.ToolTipIcon]::Info)

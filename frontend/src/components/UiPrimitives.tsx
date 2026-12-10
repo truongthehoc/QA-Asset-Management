@@ -86,13 +86,26 @@ export const Modal: React.FC<{
   title: string;
   subtitle?: string;
   maxWidth?: string;
+  printable?: boolean;
   children: React.ReactNode;
-}> = ({ open, onClose, title, subtitle, maxWidth = 'max-w-2xl', children }) => {
+}> = ({ open, onClose, title, subtitle, maxWidth = 'max-w-2xl', printable = false, children }) => {
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 !m-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4 overflow-y-auto">
-      <div className={`w-full ${maxWidth} bg-white rounded-t-2xl sm:rounded-lg border border-line shadow-xl sm:my-8 overflow-hidden`}>
-        <div className="flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-line bg-slate-50/70">
+    <div
+      className={`fixed inset-0 !m-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4 overflow-y-auto ${
+        printable ? 'modal-printable-active' : ''
+      }`}
+    >
+      <div
+        className={`w-full ${maxWidth} bg-white rounded-t-2xl sm:rounded-lg border border-line shadow-xl sm:my-8 overflow-hidden ${
+          printable ? 'modal-printable-box' : ''
+        }`}
+      >
+        <div
+          className={`flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-line bg-slate-50/70 ${
+            printable ? 'modal-printable-header no-print' : ''
+          }`}
+        >
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-semibold text-ink-primary truncate">{title}</h2>
             {subtitle && <p className="text-xs text-ink-secondary mt-0.5">{subtitle}</p>}
@@ -105,7 +118,13 @@ export const Modal: React.FC<{
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-4 sm:p-5 max-h-[82vh] sm:max-h-[80vh] overflow-y-auto">{children}</div>
+        <div
+          className={`p-4 sm:p-5 max-h-[82vh] sm:max-h-[80vh] overflow-y-auto ${
+            printable ? 'modal-printable-body' : ''
+          }`}
+        >
+          {children}
+        </div>
       </div>
     </div>,
     document.body,

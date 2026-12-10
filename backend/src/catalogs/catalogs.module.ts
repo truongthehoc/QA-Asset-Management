@@ -58,6 +58,12 @@ export class CatalogsService {
         description: 'Tiêu đề hoặc tên công ty/đơn vị hiển thị ở đầu tem mã QR',
       },
       {
+        key: 'qr.paper_preset',
+        value: 'brother-62x29',
+        group: 'QR_LABEL',
+        description: 'Khổ giấy máy in tem mặc định (Brother QL-800 62x29mm, 62x40mm, 90x29mm...)',
+      },
+      {
         key: 'qr.size_px',
         value: '180',
         group: 'QR_LABEL',
@@ -245,6 +251,7 @@ export class CatalogsService {
       },
       qrConfig: {
         labelTitle: cfgMap['qr.label_title'] ?? 'TÀI SẢN CNTT',
+        paperPreset: cfgMap['qr.paper_preset'] || 'brother-62x29',
         sizePx: Number(cfgMap['qr.size_px']) || 180,
         fields: (cfgMap['qr.fields'] || 'assetCode,name,serialNumber,department,employee')
           .split(',')

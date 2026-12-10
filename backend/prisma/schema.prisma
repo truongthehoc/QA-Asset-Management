@@ -297,6 +297,8 @@ model AssetPurchase {
 model AssetDocument {
   id           String   @id @default(uuid())
   assetId      String
+  transferId   String?
+  assignmentId String?
   docType      String   // PURCHASE_PDF, INVOICE, CONTRACT, HANDOVER, WARRANTY, PHOTO, MAINTENANCE, OTHER
   originalName String
   storedName   String   // UUID-based safe filename on disk
@@ -307,8 +309,13 @@ model AssetDocument {
   uploadedById String?
   uploadedAt   DateTime @default(now())
 
-  asset        Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  uploadedBy   User?    @relation(fields: [uploadedById], references: [id])
+  asset        Asset            @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  transfer     AssetTransfer?   @relation(fields: [transferId], references: [id], onDelete: SetNull)
+  assignment   AssetAssignment? @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
+  uploadedBy   User?            @relation(fields: [uploadedById], references: [id])
+
+  @@index([transferId])
+  @@index([assignmentId])
 }
 
 model AssetAssignment {
@@ -327,8 +334,9 @@ model AssetAssignment {
   notes          String?
   createdAt      DateTime    @default(now())
 
-  asset          Asset       @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  department     Department? @relation("AssignDept", fields: [departmentId], references: [id])
+  asset          Asset           @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  department     Department?     @relation("AssignDept", fields: [departmentId], references: [id])
+  documents      AssetDocument[]
 }
 
 model AssetTransfer {
@@ -350,9 +358,10 @@ model AssetTransfer {
   createdById      String?
   createdAt        DateTime    @default(now())
 
-  asset            Asset       @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  fromDepartment   Department? @relation("TransferFromDept", fields: [fromDepartmentId], references: [id])
-  toDepartment     Department? @relation("TransferToDept", fields: [toDepartmentId], references: [id])
+  asset            Asset           @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  fromDepartment   Department?     @relation("TransferFromDept", fields: [fromDepartmentId], references: [id])
+  toDepartment     Department?     @relation("TransferToDept", fields: [toDepartmentId], references: [id])
+  documents        AssetDocument[]
 }
 
 model AssetMaintenance {

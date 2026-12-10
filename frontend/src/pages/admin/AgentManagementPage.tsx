@@ -132,7 +132,7 @@ export const AgentManagementPage: React.FC = () => {
       const res = await api.post('/agents/download-installer', installerForm, { responseType: 'blob' });
       const cd = String(res.headers?.['content-disposition'] || '');
       const match = cd.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
-      const fallbackName = `ITAssetAgent-Setup-v${otaInfo?.version || '1.6.0-ps'}.bat`;
+      const fallbackName = `ITAssetAgent-Setup-v${otaInfo?.version || '1.7.0-ps'}.bat`;
       const downloadName = match?.[1] ? decodeURIComponent(match[1].replace(/"/g, '').trim()) : fallbackName;
       const url = URL.createObjectURL(res.data);
       const a = document.createElement('a');
@@ -225,12 +225,12 @@ export const AgentManagementPage: React.FC = () => {
               <MonitorCheck className="w-4 h-4 text-brand" /> Tải bộ cài Windows Agent 1-Click (Chạy ngay — không cần .NET/Node)
             </h2>
             <p className="text-xs text-ink-secondary mt-0.5">
-              Sinh sẵn file <code className="font-mono text-brand">ITAssetAgent-Setup-v{otaInfo?.version || '1.6.0-ps'}.bat</code> đã nhúng URL máy chủ &amp; Enrollment Token. Khi chạy trên Windows 10/11/Server sẽ tự cài dịch vụ chạy ngầm, biểu tượng khay hệ thống (System Tray) và đồng bộ ngay.
+              Sinh sẵn file <code className="font-mono text-brand">ITAssetAgent-Setup-v{otaInfo?.version || '1.7.0-ps'}.bat</code> đã nhúng URL máy chủ &amp; Enrollment Token. Khi chạy trên Windows 10/11/Server sẽ tự cài dịch vụ chạy ngầm, biểu tượng khay hệ thống (System Tray) và đồng bộ ngay.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <Badge
-              label={`PowerShell Native v${otaInfo?.version || '1.6.0-ps'}`}
+              label={`PowerShell Native v${otaInfo?.version || '1.7.0-ps'}`}
               cls="bg-brand-soft text-brand border-sky-200"
             />
             {otaInfo?.available && (

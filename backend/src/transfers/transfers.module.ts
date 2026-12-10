@@ -1,9 +1,53 @@
-import { Module, Injectable, Controller, Get, Post, Body, Query, Req, UseGuards, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  Module,
+  Injectable,
+  Controller,
+  Get,
+  Post,
+  Delete,
+  Param,
+  Body,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+  UseInterceptors,
+  UploadedFile,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
-import { Request } from 'express';
+import { Request, Response } from 'express';
+import { memoryStorage } from 'multer';
+import * as fs from 'fs';
+import * as path from 'path';
+import { v4 as uuidv4 } from 'uuid';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { JwtAuthGuard, PermissionsGuard, RequirePermissions, CurrentUser, AuthUser } from '../auth/guards';
+
+const ALLOWED_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/msword',
+  'application/vnd.ms-excel',
+]);
+const ALLOWED_EXTS = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.docx', '.xlsx', '.doc', '.xls']);
+
+function decodeMulterFilename(raw: string): string {
+  try {
+    const decoded = Buffer.from(raw, 'latin1').toString('utf8');
+    if (!decoded.includes('\uFFFD')) return decoded;
+  } catch {
+    // ignore
+  }
+  return raw;
+}
 
 @Injectable()
 export class TransfersService {
@@ -29,6 +73,10 @@ export class TransfersService {
           },
         },
         department: true,
+        documents: {
+          include: { uploadedBy: { select: { fullName: true } } },
+          orderBy: { uploadedAt: 'desc' },
+        },
       },
       orderBy: { handoverDate: 'desc' },
     });
@@ -52,6 +100,10 @@ export class TransfersService {
         },
         fromDepartment: true,
         toDepartment: true,
+        documents: {
+          include: { uploadedBy: { select: { fullName: true } } },
+          orderBy: { uploadedAt: 'desc' },
+        },
       },
       orderBy: { transferDate: 'desc' },
     });
@@ -115,6 +167,10 @@ export class TransfersService {
             },
           },
           department: true,
+          documents: {
+            include: { uploadedBy: { select: { fullName: true } } },
+            orderBy: { uploadedAt: 'desc' },
+          },
         },
       });
 
@@ -216,6 +272,10 @@ export class TransfersService {
           },
           fromDepartment: true,
           toDepartment: true,
+          documents: {
+            include: { uploadedBy: { select: { fullName: true } } },
+            orderBy: { uploadedAt: 'desc' },
+          },
         },
       });
 
@@ -273,6 +333,146 @@ export class TransfersService {
 
     return result;
   }
+
+  private saveValidatedAttachment(file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Chưa chọn tập tin đính kèm.');
+    const originalName = decodeMulterFilename(file.originalname || 'file');
+    const ext = path.extname(originalName).toLowerCase();
+    if (!ALLOWED_EXTS.has(ext) || !ALLOWED_MIME_TYPES.has(file.mimetype)) {
+      throw new BadRequestException('Định dạng file không được phép. Chỉ hỗ trợ PDF, PNG, JPG, WEBP, DOC/DOCX, XLS/XLSX.');
+    }
+
+    const uploadDir = path.resolve(process.cwd(), process.env.UPLOAD_DIR || 'storage/uploads');
+    fs.mkdirSync(uploadDir, { recursive: true });
+    const storedName = `${uuidv4()}${ext}`;
+    const fullPath = path.join(uploadDir, storedName);
+    fs.writeFileSync(fullPath, file.buffer);
+
+    return {
+      originalName,
+      storedName,
+      mimeType: file.mimetype,
+      sizeBytes: file.size || file.buffer.length,
+      storagePath: path.join('storage', 'uploads', storedName),
+    };
+  }
+
+  async uploadTransferDocument(
+    transferId: string,
+    file: Express.Multer.File,
+    notes: string,
+    actor: AuthUser,
+    ip?: string,
+  ) {
+    const transfer = await this.prisma.assetTransfer.findUnique({ where: { id: transferId } });
+    if (!transfer) throw new NotFoundException('Không tìm thấy phiếu điều chuyển / thu hồi.');
+
+    const saved = this.saveValidatedAttachment(file);
+    const defaultNote = notes?.trim()
+      ? `${notes.trim()} (Phiếu ${transfer.transferCode})`
+      : `Đính kèm theo phiếu ${transfer.transferCode}`;
+
+    const doc = await this.prisma.assetDocument.create({
+      data: {
+        assetId: transfer.assetId,
+        transferId: transfer.id,
+        docType: 'HANDOVER',
+        originalName: saved.originalName,
+        storedName: saved.storedName,
+        mimeType: saved.mimeType,
+        sizeBytes: saved.sizeBytes,
+        storagePath: saved.storagePath,
+        notes: defaultNote,
+        uploadedById: actor.id,
+      },
+      include: { uploadedBy: { select: { fullName: true } } },
+    });
+
+    await this.auditService.logAsset({
+      assetId: transfer.assetId,
+      action: 'DOCUMENT_UPLOADED',
+      newValue: `HANDOVER (${transfer.transferCode}): ${doc.originalName} (${doc.sizeBytes} bytes)`,
+      actorId: actor.id,
+      actorName: actor.fullName,
+      ipAddress: ip,
+    });
+
+    return doc;
+  }
+
+  async uploadAssignmentDocument(
+    assignmentId: string,
+    file: Express.Multer.File,
+    notes: string,
+    actor: AuthUser,
+    ip?: string,
+  ) {
+    const assignment = await this.prisma.assetAssignment.findUnique({ where: { id: assignmentId } });
+    if (!assignment) throw new NotFoundException('Không tìm thấy phiếu cấp phát / bàn giao.');
+
+    const saved = this.saveValidatedAttachment(file);
+    const defaultNote = notes?.trim()
+      ? `${notes.trim()} (Phiếu ${assignment.assignmentCode})`
+      : `Đính kèm theo phiếu ${assignment.assignmentCode}`;
+
+    const doc = await this.prisma.assetDocument.create({
+      data: {
+        assetId: assignment.assetId,
+        assignmentId: assignment.id,
+        docType: 'HANDOVER',
+        originalName: saved.originalName,
+        storedName: saved.storedName,
+        mimeType: saved.mimeType,
+        sizeBytes: saved.sizeBytes,
+        storagePath: saved.storagePath,
+        notes: defaultNote,
+        uploadedById: actor.id,
+      },
+      include: { uploadedBy: { select: { fullName: true } } },
+    });
+
+    await this.auditService.logAsset({
+      assetId: assignment.assetId,
+      action: 'DOCUMENT_UPLOADED',
+      newValue: `HANDOVER (${assignment.assignmentCode}): ${doc.originalName} (${doc.sizeBytes} bytes)`,
+      actorId: actor.id,
+      actorName: actor.fullName,
+      ipAddress: ip,
+    });
+
+    return doc;
+  }
+
+  async getDocumentForDownload(docId: string) {
+    const doc = await this.prisma.assetDocument.findUnique({ where: { id: docId } });
+    if (!doc) throw new NotFoundException('Không tìm thấy tệp đính kèm.');
+    const fullPath = path.resolve(process.cwd(), doc.storagePath);
+    if (!fs.existsSync(fullPath)) throw new NotFoundException('Tệp vật lý không còn tồn tại trên máy chủ.');
+    return { doc, fullPath };
+  }
+
+  async deleteDocument(docId: string, actor: AuthUser, ip?: string) {
+    const doc = await this.prisma.assetDocument.findUnique({ where: { id: docId } });
+    if (!doc) throw new NotFoundException('Không tìm thấy tệp đính kèm.');
+    const fullPath = path.resolve(process.cwd(), doc.storagePath);
+    if (fs.existsSync(fullPath)) {
+      try {
+        fs.unlinkSync(fullPath);
+      } catch {
+        // ignore
+      }
+    }
+    await this.prisma.assetDocument.delete({ where: { id: docId } });
+    await this.auditService.logAsset({
+      assetId: doc.assetId,
+      action: 'DOCUMENT_DELETED',
+      oldValue: `${doc.docType}: ${doc.originalName}`,
+      actorId: actor.id,
+      actorName: actor.fullName,
+      ipAddress: ip,
+    });
+    return { deleted: true };
+  }
 }
 
 @ApiTags('Transfers & Handovers')
@@ -292,6 +492,62 @@ export class TransfersController {
   @RequirePermissions('assets.read')
   listTransfers() {
     return this.service.listTransfers();
+  }
+
+  @Get('documents/:docId/download')
+  @RequirePermissions('assets.read')
+  async downloadDocument(
+    @Param('docId') docId: string,
+    @Query('inline') inline: string,
+    @Res() res: Response,
+  ) {
+    const { doc, fullPath } = await this.service.getDocumentForDownload(docId);
+    const disp = inline === '1' || inline === 'true' ? 'inline' : 'attachment';
+    res.setHeader('Content-Type', doc.mimeType);
+    res.setHeader('Content-Disposition', `${disp}; filename="${encodeURIComponent(doc.originalName)}"`);
+    return res.sendFile(fullPath);
+  }
+
+  @Delete('documents/:docId')
+  @RequirePermissions('transfers.manage')
+  deleteDocument(@Param('docId') docId: string, @CurrentUser() user: AuthUser, @Req() req: Request) {
+    return this.service.deleteDocument(docId, user, req.ip);
+  }
+
+  @Post('assignments/:id/documents')
+  @RequirePermissions('transfers.manage')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: (Number(process.env.MAX_UPLOAD_SIZE_MB) || 15) * 1024 * 1024 },
+    }),
+  )
+  uploadAssignmentDoc(
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body() body: { notes?: string },
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+  ) {
+    return this.service.uploadAssignmentDocument(id, file, body?.notes || '', user, req.ip);
+  }
+
+  @Post(':id/documents')
+  @RequirePermissions('transfers.manage')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: (Number(process.env.MAX_UPLOAD_SIZE_MB) || 15) * 1024 * 1024 },
+    }),
+  )
+  uploadTransferDoc(
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body() body: { notes?: string },
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+  ) {
+    return this.service.uploadTransferDocument(id, file, body?.notes || '', user, req.ip);
   }
 
   @Post('handover')

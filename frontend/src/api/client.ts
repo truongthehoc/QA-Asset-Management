@@ -47,6 +47,18 @@ export async function downloadAuthorizedFile(urlPath: string, fallbackName: stri
   window.URL.revokeObjectURL(blobUrl);
 }
 
+export async function previewAuthorizedFile(urlPath: string, mimeTypeHint?: string) {
+  const sep = urlPath.includes('?') ? '&' : '?';
+  const res = await api.get(`${urlPath}${sep}inline=1`, { responseType: 'blob' });
+  const headerMime = typeof res.headers['content-type'] === 'string' ? res.headers['content-type'] : '';
+  const contentType = mimeTypeHint || headerMime || 'application/octet-stream';
+  const blobUrl = window.URL.createObjectURL(new Blob([res.data], { type: contentType }));
+  window.open(blobUrl, '_blank', 'noopener,noreferrer');
+  window.setTimeout(() => {
+    window.URL.revokeObjectURL(blobUrl);
+  }, 120_000);
+}
+
 export async function parseApiError(err: any, fallbackMessage: string): Promise<{ message: string; payload?: any }> {
   const data = err?.response?.data;
   if (data instanceof Blob) {

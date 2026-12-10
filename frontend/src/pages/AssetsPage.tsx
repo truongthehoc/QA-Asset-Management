@@ -30,7 +30,7 @@ import { api, downloadAuthorizedFile } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useAssetStatuses } from '../contexts/AssetStatusContext';
 import { PageHeader, Modal, AssetStatusBadge, AgentStatusBadge } from '../components/UiPrimitives';
-import { AssetQrLabel } from '../components/AssetQrLabel';
+import { QrLabelPrintModal } from '../components/AssetQrLabel';
 import { formatVnd, formatDate, resolveAgentStatus } from '../utils/format';
 
 const QUICK_TRANSFER_REASONS = [
@@ -1232,36 +1232,13 @@ export const AssetsPage: React.FC = () => {
         )}
       </Modal>
 
-      {/* QR Code Label Print Modal */}
-      <Modal open={!!qrAsset} onClose={() => setQrAsset(null)} title="Tem nhãn mã QR tài sản" maxWidth="max-w-sm">
-        {qrAsset && (() => {
-          const qrUrl = `${window.location.origin}/qr/${encodeURIComponent(qrAsset.assetCode)}`;
-          return (
-            <div className="text-center space-y-4">
-              <AssetQrLabel asset={qrAsset} config={meta.qrConfig} />
-              <div className="no-print text-[11px] text-ink-muted space-y-1">
-                <div>Quét bằng camera điện thoại để xem ngay thẻ thông tin tài sản.</div>
-                <a
-                  href={qrUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-brand hover:underline font-medium"
-                >
-                  <ExternalLink className="w-3 h-3" /> Mở trang xem trước tem QR
-                </a>
-              </div>
-              <div className="no-print flex justify-center gap-2">
-                <button onClick={() => window.print()} className="btn-primary">
-                  <Printer className="w-4 h-4" /> In tem QR
-                </button>
-                <button onClick={() => setQrAsset(null)} className="btn-secondary">
-                  Đóng
-                </button>
-              </div>
-            </div>
-          );
-        })()}
-      </Modal>
+      {/* QR Code Thermal Label Print Modal (Brother QL-800 & thermal label printers) */}
+      <QrLabelPrintModal
+        open={!!qrAsset}
+        onClose={() => setQrAsset(null)}
+        asset={qrAsset}
+        config={meta.qrConfig}
+      />
     </div>
   );
 };
