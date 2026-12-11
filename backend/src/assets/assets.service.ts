@@ -25,6 +25,42 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 const ALLOWED_EXTS = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.docx', '.xlsx', '.doc', '.xls']);
 
+export function extractAssetCodeFromQrPayload(rawInput?: string | null): string {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return '';
+
+  // Match URLs like https://domain/qr/IT-PC-2026-0001 or /qr/IT-PC-2026-0001
+  const qrPathMatch = raw.match(/\/qr\/([^/?#\s]+)/i);
+  if (qrPathMatch?.[1]) {
+    try {
+      return decodeURIComponent(qrPathMatch[1]).trim();
+    } catch {
+      return qrPathMatch[1].trim();
+    }
+  }
+
+  // Match URLs like https://domain/assets/<uuid-or-code>
+  const assetPathMatch = raw.match(/\/assets\/([^/?#\s]+)/i);
+  if (assetPathMatch?.[1] && assetPathMatch[1].toLowerCase() !== 'new') {
+    try {
+      return decodeURIComponent(assetPathMatch[1]).trim();
+    } catch {
+      return assetPathMatch[1].trim();
+    }
+  }
+
+  // Match ITAM:<ASSET_CODE> prefix
+  if (/^ITAM:/i.test(raw)) {
+    return raw.replace(/^ITAM:/i, '').trim();
+  }
+
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    return raw;
+  }
+}
+
 @Injectable()
 export class AssetsService {
   constructor(
@@ -187,6 +223,7 @@ export class AssetsService {
         assetType: true,
         managingDepartment: true,
         usingDepartment: true,
+        assignedEmployee: { select: { id: true, code: true, fullName: true, title: true, phone: true, email: true } },
         assignedUser: { select: { id: true, fullName: true, username: true, email: true, title: true } },
         location: true,
         purchase: { include: { supplier: true } },
@@ -562,12 +599,51 @@ export class AssetsService {
     return { deleted: true };
   }
 
+  async lookupByQrCode(codeRaw: string, user: AuthUser) {
+    const extracted = extractAssetCodeFromQrPayload(codeRaw);
+    if (!extracted) {
+      throw new BadRequestException('Không nhận diện được mã tài sản từ mã QR.');
+    }
+
+    const scopeWhere = buildAssetScopeWhere(user);
+    const matchClause = {
+      OR: [
+        { assetCode: extracted },
+        { id: extracted },
+        { serialNumber: extracted },
+        { qrCodeValue: extracted },
+        { qrCodeValue: `ITAM:${extracted}` },
+      ],
+    };
+    const where = Object.keys(scopeWhere).length > 0 ? { AND: [scopeWhere, matchClause] } : matchClause;
+
+    const matched = await this.prisma.asset.findFirst({
+      where,
+      select: { id: true },
+    });
+
+    if (!matched) {
+      const existsOutOfScope =
+        Object.keys(scopeWhere).length > 0
+          ? await this.prisma.asset.findFirst({ where: matchClause, select: { assetCode: true } })
+          : null;
+      if (existsOutOfScope) {
+        throw new BadRequestException(
+          `Tài sản "${existsOutOfScope.assetCode}" không thuộc phạm vi phòng ban/nhóm quyền tài khoản của bạn.`,
+        );
+      }
+      throw new NotFoundException(`Không tìm thấy thiết bị nào khớp với mã QR "${extracted}".`);
+    }
+
+    return this.findOne(matched.id);
+  }
+
   async findPublicByCode(codeRaw: string) {
-    const code = decodeURIComponent(codeRaw || '').trim();
+    const code = extractAssetCodeFromQrPayload(codeRaw);
     if (!code) throw new NotFoundException('Không tìm thấy tài sản.');
     const asset = await this.prisma.asset.findFirst({
       where: {
-        OR: [{ assetCode: code }, { id: code }],
+        OR: [{ assetCode: code }, { id: code }, { serialNumber: code }],
       },
       select: {
         id: true,
@@ -581,12 +657,31 @@ export class AssetsService {
         assignedUserName: true,
         locationDetail: true,
         handoverDate: true,
+        officialSpecsJson: true,
         category: { select: { code: true, name: true } },
         assetType: { select: { code: true, name: true } },
         usingDepartment: { select: { code: true, name: true } },
         assignedEmployee: { select: { code: true, fullName: true, title: true } },
         location: { select: { name: true, building: true, floor: true, room: true } },
         purchase: { select: { purchaseDate: true, warrantyStartDate: true, warrantyEndDate: true } },
+        agents: {
+          orderBy: { lastHeartbeatAt: 'desc' },
+          take: 1,
+          select: {
+            osSummary: true,
+            snapshots: {
+              orderBy: { collectedAt: 'desc' },
+              take: 1,
+              select: {
+                totalRamGb: true,
+                totalDiskGb: true,
+                processors: { select: { name: true, cores: true, logicalProcessors: true } },
+                disks: { select: { model: true, sizeGb: true, mediaType: true } },
+                operatingSystem: { select: { productName: true, version: true } },
+              },
+            },
+          },
+        },
       },
     });
     if (!asset) throw new NotFoundException('Không tìm thấy thông tin tài sản cho mã QR này.');
@@ -599,8 +694,41 @@ export class AssetsService {
     ]);
     const qrMap: Record<string, string> = {};
     for (const s of qrSettings) qrMap[s.key] = s.value;
+
+    const latestSnap = asset.agents?.[0]?.snapshots?.[0] || null;
+    let specsSummary: { cpu?: string; ram?: string; disk?: string; os?: string } | null = null;
+    if (latestSnap) {
+      specsSummary = {
+        cpu: latestSnap.processors?.map((p) => p.name).filter(Boolean).join('; ') || undefined,
+        ram: latestSnap.totalRamGb ? `${latestSnap.totalRamGb} GB` : undefined,
+        disk:
+          latestSnap.disks
+            ?.map((d) => `${d.model} (${d.sizeGb} GB)`)
+            .filter(Boolean)
+            .join(', ') || (latestSnap.totalDiskGb ? `${latestSnap.totalDiskGb} GB` : undefined),
+        os: latestSnap.operatingSystem
+          ? `${latestSnap.operatingSystem.productName} ${latestSnap.operatingSystem.version || ''}`.trim()
+          : asset.agents?.[0]?.osSummary || undefined,
+      };
+    } else if (asset.officialSpecsJson) {
+      try {
+        const parsed = JSON.parse(asset.officialSpecsJson);
+        specsSummary = {
+          cpu: parsed.cpu || undefined,
+          ram: parsed.totalRamGb ? `${parsed.totalRamGb} GB` : undefined,
+          disk: Array.isArray(parsed.disks) ? parsed.disks.join(', ') : undefined,
+          os: parsed.os || undefined,
+        };
+      } catch {
+        // ignore
+      }
+    }
+
+    const { agents: _ag, officialSpecsJson: _rawSpecs, ...publicAsset } = asset;
+
     return {
-      ...asset,
+      ...publicAsset,
+      specsSummary,
       statusCatalog,
       qrConfig: {
         labelTitle: qrMap['qr.label_title'] ?? 'TÀI SẢN CNTT',

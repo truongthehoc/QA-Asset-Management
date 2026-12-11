@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, QrCode, CheckCircle2, ClipboardList } from 'lucide-react';
+import { Plus, QrCode, CheckCircle2, ClipboardList, Camera } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useDialog } from '../contexts/DialogContext';
 import { PageHeader, Modal, InventoryStatusBadge, Badge } from '../components/UiPrimitives';
+import { QrScannerModal } from '../components/QrScannerModal';
 import { DateInputVN } from '../components/FormInputs';
 import { formatDate } from '../utils/format';
 
@@ -14,6 +15,7 @@ export const InventoryPage: React.FC = () => {
   const [activeSession, setActiveSession] = useState<any>(null);
   const [meta, setMeta] = useState<any>({ departments: [], assetTypes: [] });
   const [createOpen, setCreateOpen] = useState(false);
+  const [cameraScanOpen, setCameraScanOpen] = useState(false);
   const [qrInput, setQrInput] = useState('');
   const [scanMsg, setScanMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -48,18 +50,22 @@ export const InventoryPage: React.FC = () => {
     loadSessions(res.data.id);
   };
 
-  const handleQrScan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeSession || !qrInput.trim()) return;
+  const submitInventoryScanCode = async (codeValue: string) => {
+    if (!activeSession || !codeValue.trim()) return;
     setScanMsg(null);
     try {
-      const res = await api.post(`/inventory/sessions/${activeSession.id}/scan`, { code: qrInput.trim() });
+      const res = await api.post(`/inventory/sessions/${activeSession.id}/scan`, { code: codeValue.trim() });
       setScanMsg({ type: 'ok', text: `Đã xác nhận kiểm kê tài sản ${res.data.asset?.assetCode} (${res.data.asset?.name}).` });
       setQrInput('');
       loadSessions(activeSession.id);
     } catch (err: any) {
       setScanMsg({ type: 'err', text: err.response?.data?.message || 'Không tìm thấy mã tài sản.' });
     }
+  };
+
+  const handleQrScan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitInventoryScanCode(qrInput);
   };
 
   const handleItemStatusChange = async (item: any, status: string) => {
@@ -158,16 +164,23 @@ export const InventoryPage: React.FC = () => {
 
                 {/* Quick QR / Code Scanner Bar */}
                 {activeSession.status !== 'COMPLETED' && can('inventory.manage') && (
-                  <form onSubmit={handleQrScan} className="flex gap-2 pt-2 border-t border-line">
-                    <div className="relative flex-1">
+                  <form onSubmit={handleQrScan} className="flex flex-wrap sm:flex-nowrap gap-2 pt-2 border-t border-line">
+                    <div className="relative flex-1 min-w-[200px]">
                       <QrCode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         value={qrInput}
                         onChange={(e) => setQrInput(e.target.value)}
-                        placeholder="Quét mã QR hoặc nhập mã tài sản rồi nhấn Enter..."
+                        placeholder="Nhập mã tài sản hoặc bấm Quét Camera..."
                         className="input-field pl-9 font-mono"
                       />
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setCameraScanOpen(true)}
+                      className="btn-secondary border-sky-200 bg-sky-50 text-brand hover:bg-sky-100"
+                    >
+                      <Camera className="w-4 h-4" /> Quét QR
+                    </button>
                     <button type="submit" className="btn-primary">
                       Xác nhận nhanh
                     </button>
@@ -327,6 +340,16 @@ export const InventoryPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <QrScannerModal
+        open={cameraScanOpen}
+        onClose={() => setCameraScanOpen(false)}
+        mode="pick"
+        title={activeSession ? `Quét kiểm kê — ${activeSession.sessionCode}` : 'Quét mã QR kiểm kê'}
+        onPickedCode={async (extractedCode) => {
+          await submitInventoryScanCode(extractedCode);
+        }}
+      />
     </div>
   );
 };

@@ -12,9 +12,11 @@ import {
   Layers,
   FileCheck2,
   Server,
+  QrCode,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
+import { QrScannerModal } from '../components/QrScannerModal';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
@@ -27,6 +29,7 @@ export const LoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [qrScanOpen, setQrScanOpen] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -291,6 +294,15 @@ export const LoginPage: React.FC = () => {
                 <span>{submitting ? 'Đang xác thực...' : 'Đăng nhập'}</span>
                 {!submitting && <ArrowRight className="w-4 h-4" />}
               </button>
+
+              <button
+                type="button"
+                onClick={() => setQrScanOpen(true)}
+                className="md:hidden btn-secondary w-full justify-center py-2.5 text-xs font-semibold text-brand border-sky-200 bg-sky-50/70 hover:bg-sky-100/70"
+              >
+                <QrCode className="w-4 h-4" />
+                <span>Quét mã QR tra cứu nhanh thiết bị</span>
+              </button>
             </form>
 
             <div className="mt-6 sm:mt-8 pt-4 border-t border-line flex flex-col sm:flex-row items-center justify-between gap-1.5 text-xs text-ink-muted">
@@ -300,6 +312,12 @@ export const LoginPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <QrScannerModal
+        open={qrScanOpen}
+        onClose={() => setQrScanOpen(false)}
+        mode="public"
+      />
     </div>
   );
 };

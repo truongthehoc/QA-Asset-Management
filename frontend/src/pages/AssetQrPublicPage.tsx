@@ -11,15 +11,18 @@ import {
   AlertCircle,
   Cpu,
   Tag,
+  QrCode,
 } from 'lucide-react';
 import axios from 'axios';
 import { formatDate } from '../utils/format';
+import { QrScannerModal } from '../components/QrScannerModal';
 
 export const AssetQrPublicPage: React.FC = () => {
   const { code } = useParams<{ code: string }>();
   const [asset, setAsset] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [scanOpen, setScanOpen] = useState(false);
 
   useEffect(() => {
     if (!code) return;
@@ -152,6 +155,30 @@ export const AssetQrPublicPage: React.FC = () => {
                         <span className="font-mono font-medium text-slate-800 text-right">{asset.hostname}</span>
                       </div>
                     )}
+                    {asset.specsSummary?.cpu && (
+                      <div className="py-2.5 flex items-start justify-between gap-2">
+                        <span className="text-slate-500 shrink-0">Vi xử lý (CPU)</span>
+                        <span className="font-medium text-slate-800 text-right">{asset.specsSummary.cpu}</span>
+                      </div>
+                    )}
+                    {asset.specsSummary?.ram && (
+                      <div className="py-2.5 flex items-center justify-between gap-2">
+                        <span className="text-slate-500">Bộ nhớ RAM</span>
+                        <span className="font-mono font-semibold text-indigo-700 text-right">{asset.specsSummary.ram}</span>
+                      </div>
+                    )}
+                    {asset.specsSummary?.disk && (
+                      <div className="py-2.5 flex items-start justify-between gap-2">
+                        <span className="text-slate-500 shrink-0">Ổ đĩa lưu trữ</span>
+                        <span className="font-medium text-slate-800 text-right">{asset.specsSummary.disk}</span>
+                      </div>
+                    )}
+                    {asset.specsSummary?.os && (
+                      <div className="py-2.5 flex items-start justify-between gap-2">
+                        <span className="text-slate-500 shrink-0">Hệ điều hành</span>
+                        <span className="font-medium text-slate-800 text-right">{asset.specsSummary.os}</span>
+                      </div>
+                    )}
                     {fieldSet.has('handoverDate') && (
                       <div className="py-2.5 flex items-center justify-between gap-2">
                         <span className="text-slate-500 inline-flex items-center gap-1.5">
@@ -171,16 +198,29 @@ export const AssetQrPublicPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="pt-1">
+                <div className="pt-1 space-y-2">
                   <Link to={`/assets/${asset.id}`} className="btn-primary w-full justify-center text-xs py-2.5">
                     <ExternalLink className="w-3.5 h-3.5" /> Mở hồ sơ chi tiết trên hệ thống
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => setScanOpen(true)}
+                    className="btn-secondary w-full justify-center text-xs py-2"
+                  >
+                    <QrCode className="w-3.5 h-3.5 text-brand" /> Quét mã QR thiết bị khác
+                  </button>
                 </div>
               </div>
             </>
           )}
         </div>
       </div>
+
+      <QrScannerModal
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        mode="public"
+      />
     </div>
   );
 };

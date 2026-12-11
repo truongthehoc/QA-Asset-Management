@@ -3,6 +3,7 @@ import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { JwtAuthGuard, PermissionsGuard, RequirePermissions, CurrentUser, AuthUser } from '../auth/guards';
+import { extractAssetCodeFromQrPayload } from '../assets/assets.service';
 
 @Injectable()
 export class InventoryService {
@@ -121,9 +122,9 @@ export class InventoryService {
   }
 
   async scanQrCheck(sessionId: string, codeOrQr: string, body: any, actor: AuthUser) {
-    const cleanCode = (codeOrQr || '').replace(/^ITAM:/i, '').trim();
+    const cleanCode = extractAssetCodeFromQrPayload(codeOrQr);
     const asset = await this.prisma.asset.findFirst({
-      where: { OR: [{ assetCode: cleanCode }, { serialNumber: cleanCode }] },
+      where: { OR: [{ assetCode: cleanCode }, { id: cleanCode }, { serialNumber: cleanCode }] },
     });
     if (!asset) throw new NotFoundException(`Không tìm thấy tài sản với mã "${cleanCode}".`);
 

@@ -39,6 +39,12 @@ export class AssetsController {
     return this.assetsService.previewNextCode(assetTypeId);
   }
 
+  @Get('lookup-qr')
+  @RequirePermissions('assets.read')
+  lookupByQr(@Query('code') code: string, @CurrentUser() user: AuthUser) {
+    return this.assetsService.lookupByQrCode(code, user);
+  }
+
   @Get('documents/:docId/download')
   @RequirePermissions('assets.read')
   async downloadDocument(@Param('docId') docId: string, @Res() res: Response) {

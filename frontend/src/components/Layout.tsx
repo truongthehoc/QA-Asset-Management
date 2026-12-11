@@ -41,11 +41,13 @@ import {
   Download,
   AlertTriangle,
   RefreshCw,
+  QrCode,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
 import { api, parseApiError } from '../api/client';
 import { Modal, Badge } from './UiPrimitives';
+import { QrScannerModal } from './QrScannerModal';
 import { formatRelativeTime } from '../utils/format';
 
 function getInitials(name?: string | null): string {
@@ -176,6 +178,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   });
   const [profileOpen, setProfileOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [qrScanOpen, setQrScanOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
 
@@ -935,9 +938,23 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </form>
           </div>
 
-          {/* Right Header: Quick Agent Download + Notification Bell + Borderless Account Dropdown */}
+          {/* Right Header: Mobile/Quick QR Scanner + Quick Agent Download + Notification Bell + Borderless Account Dropdown */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Quick Download Latest Windows Agent Button */}
+            {/* Quick Camera QR Asset Scanner Button (Prominent on Mobile, available on all devices) */}
+            {can('assets.read') && (
+              <button
+                type="button"
+                onClick={() => setQrScanOpen(true)}
+                title="Quét mã QR dán trên thiết bị để xem thông tin tài sản"
+                aria-label="Quét mã QR tài sản"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold bg-brand hover:bg-brand-hover text-white sm:bg-emerald-50 sm:text-emerald-700 sm:border sm:border-emerald-200 sm:hover:bg-emerald-600 sm:hover:text-white sm:hover:border-emerald-600 shadow-xs sm:shadow-none transition-colors"
+              >
+                <QrCode className="w-3.5 h-3.5 shrink-0" />
+                <span className="whitespace-nowrap">Quét mã</span>
+              </button>
+            )}
+
+            {/* Quick Download Latest Windows Agent Button (Desktop/Tablet) */}
             {(() => {
               const isExpiredOrUnavailable = agentQuickInfo ? !agentQuickInfo.available : false;
               const isExpiringSoon = agentQuickInfo?.status === 'EXPIRING_SOON';
@@ -953,7 +970,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   disabled={downloadingAgent}
                   title={tooltipText}
                   aria-label="Tải nhanh Windows Agent mới nhất"
-                  className={`relative inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-60 disabled:cursor-wait ${
+                  className={`hidden sm:inline-flex relative items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-60 disabled:cursor-wait ${
                     isExpiredOrUnavailable
                       ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
                       : 'bg-sky-50 hover:bg-brand text-brand hover:text-white border-sky-200 hover:border-brand group'
@@ -1495,6 +1512,26 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </div>
         </form>
       </Modal>
+
+      {/* Mobile Floating Thumb-Reachable QR Scan Button */}
+      {can('assets.read') && (
+        <button
+          type="button"
+          onClick={() => setQrScanOpen(true)}
+          aria-label="Quét mã QR thiết bị"
+          className="no-print md:hidden fixed bottom-12 right-4 z-30 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-brand hover:bg-brand-hover active:scale-95 text-white text-xs font-semibold shadow-lg ring-2 ring-white transition-transform"
+        >
+          <QrCode className="w-4 h-4" />
+          <span>Quét mã QR</span>
+        </button>
+      )}
+
+      {/* Authenticated Device QR Camera Scanner Modal */}
+      <QrScannerModal
+        open={qrScanOpen}
+        onClose={() => setQrScanOpen(false)}
+        mode="auth"
+      />
     </div>
   );
 };
