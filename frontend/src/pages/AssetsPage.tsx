@@ -23,15 +23,88 @@ import {
   RotateCcw,
   Building2,
   AlertCircle,
-  ExternalLink,
+  Laptop,
+  Monitor,
+  Server,
+  Network,
+  Smartphone,
+  Camera,
+  Zap,
+  Tag,
+  Layers,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
 import { api, downloadAuthorizedFile } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useAssetStatuses } from '../contexts/AssetStatusContext';
 import { PageHeader, Modal, AssetStatusBadge, AgentStatusBadge } from '../components/UiPrimitives';
 import { QrLabelPrintModal } from '../components/AssetQrLabel';
 import { formatVnd, formatDate, resolveAgentStatus } from '../utils/format';
+
+const TYPE_CARD_THEMES = [
+  {
+    bg: 'bg-gradient-to-br from-sky-50/90 via-white to-cyan-50/70',
+    border: 'border-sky-200/80',
+    activeRing: 'border-[#006E96] ring-2 ring-[#006E96]/25',
+    iconBox: 'bg-sky-500/12 text-[#006E96]',
+    accentBar: 'bg-[#006E96]',
+    watermark: 'text-[#006E96]',
+  },
+  {
+    bg: 'bg-gradient-to-br from-violet-50/90 via-white to-purple-50/70',
+    border: 'border-violet-200/80',
+    activeRing: 'border-violet-600 ring-2 ring-violet-500/25',
+    iconBox: 'bg-violet-500/12 text-violet-700',
+    accentBar: 'bg-violet-500',
+    watermark: 'text-violet-600',
+  },
+  {
+    bg: 'bg-gradient-to-br from-emerald-50/85 via-white to-teal-50/70',
+    border: 'border-emerald-200/80',
+    activeRing: 'border-emerald-600 ring-2 ring-emerald-500/25',
+    iconBox: 'bg-emerald-500/12 text-emerald-700',
+    accentBar: 'bg-emerald-500',
+    watermark: 'text-emerald-600',
+  },
+  {
+    bg: 'bg-gradient-to-br from-amber-50/85 via-white to-orange-50/70',
+    border: 'border-amber-200/80',
+    activeRing: 'border-amber-600 ring-2 ring-amber-500/25',
+    iconBox: 'bg-amber-500/15 text-amber-700',
+    accentBar: 'bg-amber-500',
+    watermark: 'text-amber-600',
+  },
+  {
+    bg: 'bg-gradient-to-br from-rose-50/85 via-white to-pink-50/70',
+    border: 'border-rose-200/80',
+    activeRing: 'border-rose-600 ring-2 ring-rose-500/25',
+    iconBox: 'bg-rose-500/12 text-rose-700',
+    accentBar: 'bg-rose-500',
+    watermark: 'text-rose-600',
+  },
+  {
+    bg: 'bg-gradient-to-br from-indigo-50/85 via-white to-blue-50/70',
+    border: 'border-indigo-200/80',
+    activeRing: 'border-indigo-600 ring-2 ring-indigo-500/25',
+    iconBox: 'bg-indigo-500/12 text-indigo-700',
+    accentBar: 'bg-indigo-500',
+    watermark: 'text-indigo-600',
+  },
+];
+
+function resolveAssetTypeIcon(code?: string, name?: string) {
+  const key = `${code || ''} ${name || ''}`.toUpperCase();
+  if (key.includes('LT') || key.includes('LAPTOP') || key.includes('NOTEBOOK') || key.includes('MACBOOK')) return Laptop;
+  if (key.includes('SV') || key.includes('SERVER') || key.includes('MÁY CHỦ') || key.includes('NAS')) return Server;
+  if (key.includes('PR') || key.includes('PRINT') || key.includes('MÁY IN') || key.includes('SCAN')) return Printer;
+  if (key.includes('SW') || key.includes('ROUTER') || key.includes('WIFI') || key.includes('MẠNG') || key.includes('NET') || key.includes('AP')) return Network;
+  if (key.includes('CAM') || key.includes('CCTV')) return Camera;
+  if (key.includes('PH') || key.includes('PHONE') || key.includes('MOBILE') || key.includes('TABLET') || key.includes('IPAD')) return Smartphone;
+  if (key.includes('UPS') || key.includes('LƯU ĐIỆN')) return Zap;
+  if (key.includes('PC') || key.includes('MN') || key.includes('MONITOR') || key.includes('DESKTOP') || key.includes('MÀN HÌNH') || key.includes('MÁY TÍNH')) return Monitor;
+  return Tag;
+}
 
 const QUICK_TRANSFER_REASONS = [
   'Điều chuyển nhân sự',
@@ -71,6 +144,7 @@ export const AssetsPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState(searchParams.get('status') || '');
   const [typeFilter, setTypeFilter] = useState('');
   const [deptFilter, setDeptFilter] = useState('');
+  const [showAllTypeCards, setShowAllTypeCards] = useState(false);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -374,6 +448,58 @@ export const AssetsPage: React.FC = () => {
     };
   }, [allAssets]);
 
+  const assetTypeStats = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        code: string;
+        name: string;
+        count: number;
+        inUse: number;
+        unallocated: number;
+        sortOrder: number;
+      }
+    >();
+
+    for (const t of meta.assetTypes || []) {
+      map.set(t.id, {
+        id: t.id,
+        code: t.code || '',
+        name: t.name || t.code || 'Khác',
+        count: 0,
+        inUse: 0,
+        unallocated: 0,
+        sortOrder: Number(t.sortOrder ?? 999),
+      });
+    }
+
+    for (const a of allAssets) {
+      const tid = a.assetTypeId || a.assetType?.id;
+      if (!tid) continue;
+      let entry = map.get(tid);
+      if (!entry) {
+        entry = {
+          id: tid,
+          code: a.assetType?.code || '',
+          name: a.assetType?.name || 'Khác',
+          count: 0,
+          inUse: 0,
+          unallocated: 0,
+          sortOrder: 999,
+        };
+        map.set(tid, entry);
+      }
+      entry.count += 1;
+      if (a.status === 'IN_USE') entry.inUse += 1;
+      else if (a.status === 'UNALLOCATED') entry.unallocated += 1;
+    }
+
+    return Array.from(map.values()).sort(
+      (a, b) => b.count - a.count || a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'vi'),
+    );
+  }, [allAssets, meta.assetTypes]);
+
   const totalPages = Math.max(1, Math.ceil(assets.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const startIndex = (safePage - 1) * pageSize;
@@ -577,6 +703,107 @@ export const AssetsPage: React.FC = () => {
           );
         })}
       </div>
+
+      {/* Asset Type Breakdown Cards */}
+      {assetTypeStats.length > 0 && (() => {
+        const MAX_VISIBLE_TYPES = 6;
+        const visibleTypeStats = showAllTypeCards
+          ? assetTypeStats
+          : assetTypeStats.slice(0, MAX_VISIBLE_TYPES);
+        const hiddenCount = Math.max(0, assetTypeStats.length - MAX_VISIBLE_TYPES);
+        const activeTypeObj = typeFilter ? assetTypeStats.find((t) => t.id === typeFilter) : null;
+
+        return (
+          <div className="space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-secondary">
+                  <Layers className="w-3.5 h-3.5 text-brand" />
+                  Thống kê theo loại tài sản ({assetTypeStats.length})
+                </span>
+                {activeTypeObj && (
+                  <button
+                    type="button"
+                    onClick={() => setTypeFilter('')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-sky-50 text-brand border border-sky-200 hover:bg-sky-100 transition-colors"
+                  >
+                    <span>Đang lọc: {activeTypeObj.name}</span>
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllTypeCards((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline shrink-0"
+                >
+                  {showAllTypeCards ? (
+                    <>
+                      Thu gọn <ChevronUp className="w-3.5 h-3.5" />
+                    </>
+                  ) : (
+                    <>
+                      Xem tất cả (+{hiddenCount} loại) <ChevronDown className="w-3.5 h-3.5" />
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              {visibleTypeStats.map((t, idx) => {
+                const theme = TYPE_CARD_THEMES[idx % TYPE_CARD_THEMES.length];
+                const TypeIcon = resolveAssetTypeIcon(t.code, t.name);
+                const isActive = typeFilter === t.id;
+                const pct = stats.total > 0 ? Math.round((t.count / stats.total) * 100) : 0;
+
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTypeFilter((prev) => (prev === t.id ? '' : t.id))}
+                    title={`Lọc danh sách theo loại "${t.name}"`}
+                    className={`relative overflow-hidden rounded-lg border px-3 py-2.5 text-left transition-all flex flex-col justify-between shadow-[0_1px_2px_rgba(15,23,42,0.03)] cursor-pointer hover:-translate-y-0.5 hover:shadow-sm ${
+                      theme.bg
+                    } ${isActive ? theme.activeRing : theme.border}`}
+                  >
+                    <span
+                      className={`absolute inset-x-0 top-0 h-[2.5px] ${theme.accentBar} ${
+                        isActive ? 'opacity-100' : 'opacity-65'
+                      }`}
+                    />
+                    <TypeIcon
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute -right-1.5 -bottom-2 w-12 h-12 opacity-[0.08] ${theme.watermark}`}
+                      strokeWidth={1.5}
+                    />
+                    <div className="relative z-10 flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-semibold text-ink-secondary truncate" title={t.name}>
+                        {t.name}
+                      </span>
+                      <span className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${theme.iconBox}`}>
+                        <TypeIcon className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                    <div className="relative z-10 mt-1 flex items-baseline justify-between gap-1.5">
+                      <span className="text-xl font-bold text-ink-primary tabular-nums leading-tight">
+                        {t.count}
+                      </span>
+                      <span className="text-[11px] font-mono text-ink-muted tabular-nums">
+                        {pct}%
+                      </span>
+                    </div>
+                    <div className="relative z-10 text-[11px] text-ink-secondary/85 mt-0.5 truncate tabular-nums">
+                      {t.count > 0 ? `Dùng: ${t.inUse} · Kho: ${t.unallocated}` : 'Chưa có thiết bị'}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Search & Filters */}
       <div className="panel p-3 flex flex-wrap items-center gap-2.5 shrink-0">

@@ -506,8 +506,11 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     });
   };
 
-  // Standalone top item
-  const topNavItems = [{ to: '/', label: 'Tổng quan', icon: LayoutDashboard, show: true }];
+  // Standalone top items: Tổng quan + Danh sách tài sản
+  const topNavItems = [
+    { to: '/', label: 'Tổng quan', icon: LayoutDashboard, show: true },
+    { to: '/assets', label: 'Danh sách tài sản', icon: HardDrive, show: can('assets.read') },
+  ].filter((item) => item.show);
 
   // 4 dedicated workflow groups (accordion auto-collapse)
   const assetGroup = {
@@ -516,7 +519,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     icon: HardDrive,
     groupBadge: badges.unresolvedAlerts || 0,
     items: [
-      { to: '/assets', label: 'Danh sách tài sản', icon: HardDrive, badge: 0, show: can('assets.read') },
       { to: '/software', label: 'Phần mềm & License', icon: Package, badge: 0, show: can('software.read') },
       { to: '/contracts', label: 'Quản lý hợp đồng', icon: FileText, badge: 0, show: can('assets.read') },
       { to: '/transfers', label: 'Bàn giao & điều chuyển', icon: ArrowLeftRight, badge: 0, show: can('assets.read') },
