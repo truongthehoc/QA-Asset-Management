@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { ASSET_STATUS_META, SEVERITY_META, ALERT_STATUS_META, INVENTORY_STATUS_META } from '../utils/format';
@@ -89,9 +89,29 @@ export const Modal: React.FC<{
   printable?: boolean;
   children: React.ReactNode;
 }> = ({ open, onClose, title, subtitle, maxWidth = 'max-w-2xl', printable = false, children }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onClose]);
+
   if (!open) return null;
   return createPortal(
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className={`fixed inset-0 !m-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 p-0 sm:p-4 overflow-y-auto ${
         printable ? 'modal-printable-active' : ''
       }`}
@@ -111,8 +131,9 @@ export const Modal: React.FC<{
             {subtitle && <p className="text-xs text-ink-secondary mt-0.5">{subtitle}</p>}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-600 rounded hover:bg-slate-200/60 shrink-0"
+            className="p-1.5 text-slate-400 hover:text-slate-600 rounded hover:bg-slate-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 shrink-0"
             aria-label="Đóng"
           >
             <X className="w-4 h-4" />

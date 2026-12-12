@@ -91,16 +91,22 @@ export const AssetCreatePage: React.FC = () => {
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingDocTypeRef = useRef<string>('PR');
+  const createdAssetIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    api.get('/admin/meta').then((r) => {
-      const data = r.data || { departments: [], assetTypes: [], locations: [], suppliers: [] };
-      setMeta(data);
-      const defType = data.assetTypes?.[0];
-      if (defType?.id) {
-        setForm((f) => ({ ...f, assetTypeId: f.assetTypeId || defType.id }));
-      }
-    });
+    api
+      .get('/admin/meta')
+      .then((r) => {
+        const data = r.data || { departments: [], assetTypes: [], locations: [], suppliers: [] };
+        setMeta(data);
+        const defType = data.assetTypes?.[0];
+        if (defType?.id) {
+          setForm((f) => ({ ...f, assetTypeId: f.assetTypeId || defType.id }));
+        }
+      })
+      .catch(() => {
+        setErrorMsg('Không thể tải danh mục cấu hình (loại tài sản, phòng ban, nhà cung cấp). Vui lòng tải lại trang.');
+      });
   }, []);
 
   useEffect(() => {
@@ -161,55 +167,69 @@ export const AssetCreatePage: React.FC = () => {
     setSaveStage('Đang lưu thông tin tài sản...');
 
     try {
-      const manualCode = form.assetCode.trim();
-      const res = await api.post('/assets', {
-        codeMode: manualCode ? 'MANUAL' : 'AUTO',
-        assetCode: manualCode || undefined,
-        name: form.name,
-        assetTypeId: form.assetTypeId,
-        status: form.status,
-        serialNumber: form.serialNumber || undefined,
-        manufacturer: form.manufacturer || undefined,
-        model: form.model || undefined,
-        hostname: form.hostname || undefined,
-        managingDepartmentId: form.managingDepartmentId || undefined,
-        usingDepartmentId: form.usingDepartmentId || undefined,
-        assignedEmployeeId: form.assignedEmployeeId || undefined,
-        assignedUserName: form.assignedUserName || undefined,
-        locationId: form.locationId || undefined,
-        locationDetail: form.locationDetail || undefined,
-        handoverDate: form.handoverDate || undefined,
-        handoverBy: form.handoverBy || undefined,
-        receivedBy: form.receivedBy || form.assignedUserName || undefined,
-        notes: form.notes || undefined,
-        purchase: {
-          purchaseDate: form.purchaseDate || undefined,
-          inUseDate: form.inUseDate || undefined,
-          supplierId: form.supplierId || undefined,
-          contractNumber: form.contractNumber || undefined,
-          invoiceNumber: form.invoiceNumber || undefined,
-          purchasePrice: form.purchasePrice ? Number(form.purchasePrice) : undefined,
-          fundingSource: form.fundingSource || undefined,
-          warrantyStartDate: form.warrantyStartDate || undefined,
-          warrantyEndDate: form.warrantyEndDate || undefined,
-        },
-      });
+      let assetId = createdAssetIdRef.current;
+      if (!assetId) {
+        const manualCode = form.assetCode.trim();
+        const res = await api.post('/assets', {
+          codeMode: manualCode ? 'MANUAL' : 'AUTO',
+          assetCode: manualCode || undefined,
+          name: form.name,
+          assetTypeId: form.assetTypeId,
+          status: form.status,
+          serialNumber: form.serialNumber || undefined,
+          manufacturer: form.manufacturer || undefined,
+          model: form.model || undefined,
+          hostname: form.hostname || undefined,
+          managingDepartmentId: form.managingDepartmentId || undefined,
+          usingDepartmentId: form.usingDepartmentId || undefined,
+          assignedEmployeeId: form.assignedEmployeeId || undefined,
+          assignedUserName: form.assignedUserName || undefined,
+          locationId: form.locationId || undefined,
+          locationDetail: form.locationDetail || undefined,
+          handoverDate: form.handoverDate || undefined,
+          handoverBy: form.handoverBy || undefined,
+          receivedBy: form.receivedBy || form.assignedUserName || undefined,
+          notes: form.notes || undefined,
+          purchase: {
+            purchaseDate: form.purchaseDate || undefined,
+            inUseDate: form.inUseDate || undefined,
+            supplierId: form.supplierId || undefined,
+            contractNumber: form.contractNumber || undefined,
+            invoiceNumber: form.invoiceNumber || undefined,
+            purchasePrice: form.purchasePrice ? Number(form.purchasePrice) : undefined,
+            fundingSource: form.fundingSource || undefined,
+            warrantyStartDate: form.warrantyStartDate || undefined,
+            warrantyEndDate: form.warrantyEndDate || undefined,
+          },
+        });
+        assetId = res.data?.id || null;
+        createdAssetIdRef.current = assetId;
+      }
 
-      const createdAsset = res.data;
-
-      if (pendingDocs.length > 0 && createdAsset?.id) {
-        for (let i = 0; i < pendingDocs.length; i++) {
-          const item = pendingDocs[i];
-          setSaveStage(`Đang tải lên hồ sơ (${i + 1}/${pendingDocs.length}): ${item.file.name}...`);
+      if (pendingDocs.length > 0 && assetId) {
+        const remaining = [...pendingDocs];
+        while (remaining.length > 0) {
+          const item = remaining[0];
+          const doneCount = pendingDocs.length - remaining.length + 1;
+          setSaveStage(`Đang tải lên hồ sơ (${doneCount}/${pendingDocs.length}): ${item.file.name}...`);
           const fd = new FormData();
           fd.append('file', item.file);
           fd.append('docType', item.docType);
           fd.append('notes', item.notes);
-          await api.post(`/assets/${createdAsset.id}/documents`, fd);
+          try {
+            await api.post(`/assets/${assetId}/documents`, fd);
+            remaining.shift();
+          } catch (uploadErr: any) {
+            setPendingDocs(remaining);
+            setErrorMsg(
+              `Tài sản đã được tạo nhưng tải tệp "${item.file.name}" thất bại (${uploadErr?.response?.data?.message || 'Lỗi mạng'}). Nhấn Lưu lại để chỉ tải các tệp còn lại, hoặc mở hồ sơ tài sản.`,
+            );
+            return;
+          }
         }
       }
 
-      navigate(createdAsset?.id ? `/assets/${createdAsset.id}` : '/assets');
+      navigate(assetId ? `/assets/${assetId}` : '/assets');
     } catch (err: any) {
       setErrorMsg(err.response?.data?.message || 'Không thể tạo tài sản. Vui lòng kiểm tra lại thông tin.');
     } finally {
@@ -434,6 +454,7 @@ export const AssetCreatePage: React.FC = () => {
                         ...form,
                         assignedEmployeeId: empId,
                         assignedUserName: chosen ? chosen.fullName : '',
+                        usingDepartmentId: form.usingDepartmentId || chosen?.departmentId || '',
                         receivedBy: form.receivedBy || (chosen ? chosen.fullName : ''),
                       });
                     }}
@@ -652,14 +673,14 @@ export const AssetCreatePage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full sm:w-auto">
               <select
                 value={defaultDocType}
                 onChange={(e) => {
                   setDefaultDocType(e.target.value);
                   pendingDocTypeRef.current = e.target.value;
                 }}
-                className="input-field w-52 text-xs py-1.5"
+                className="input-field sm:w-52 flex-1 sm:flex-initial text-xs py-1.5"
                 title="Loại hồ sơ mặc định khi thêm tệp"
               >
                 {Object.entries(DOC_TYPE_LABELS).map(([k, v]) => (

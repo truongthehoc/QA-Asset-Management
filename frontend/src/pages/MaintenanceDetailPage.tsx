@@ -153,7 +153,7 @@ export const MaintenanceDetailPage: React.FC = () => {
       setTicket(res.data);
       syncForm(res.data);
       showNotice(
-        targetStatus === 'CANCELLED' ? 'error' : 'success',
+        'success',
         `Đã chuyển trạng thái phiếu sang "${targetLabel}".`,
       );
     } catch (err: any) {

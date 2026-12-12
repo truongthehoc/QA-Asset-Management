@@ -104,6 +104,9 @@ export const AssetDetailPage: React.FC = () => {
   const [codeModalOpen, setCodeModalOpen] = useState(false);
   const [newCode, setNewCode] = useState('');
   const [codeReason, setCodeReason] = useState('');
+  const [savingCode, setSavingCode] = useState(false);
+  const [codeErr, setCodeErr] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   // Document upload
   const [showDocUpload, setShowDocUpload] = useState(false);
@@ -114,11 +117,15 @@ export const AssetDetailPage: React.FC = () => {
 
   const load = () => {
     setLoading(true);
+    setLoadError('');
     api
       .get(`/assets/${id}`)
       .then((r) => {
         setAsset(r.data);
         setNotesDraft(r.data?.notes || '');
+      })
+      .catch((err) => {
+        setLoadError(err?.response?.data?.message || 'Không tìm thấy tài sản hoặc không có quyền truy cập.');
       })
       .finally(() => setLoading(false));
   };
@@ -238,7 +245,16 @@ export const AssetDetailPage: React.FC = () => {
     return <div className="py-12 text-center text-sm text-ink-secondary">Đang tải hồ sơ tài sản...</div>;
   }
   if (!asset) {
-    return <div className="py-12 text-center text-sm text-red-600">Không tìm thấy tài sản.</div>;
+    return (
+      <div className="panel p-8 text-center space-y-3">
+        <div className="text-sm font-medium text-red-600">{loadError || 'Không tìm thấy tài sản.'}</div>
+        <div>
+          <Link to="/assets" className="btn-secondary inline-flex text-xs">
+            <ArrowLeft className="w-3.5 h-3.5" /> Quay lại danh sách tài sản
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   const activeBaseline = asset.baselines?.find((b: any) => b.isActive) || asset.baselines?.[0] || null;
@@ -248,13 +264,17 @@ export const AssetDetailPage: React.FC = () => {
   const handleEditCode = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
+    setCodeErr('');
+    setSavingCode(true);
     try {
       await api.patch(`/assets/${asset.id}/code`, { assetCode: newCode, reason: codeReason });
       setCodeModalOpen(false);
       setMsg({ type: 'ok', text: `Đã điều chỉnh mã tài sản sang ${newCode.trim()} và ghi nhận Audit Log.` });
       load();
     } catch (err: any) {
-      setMsg({ type: 'err', text: err.response?.data?.message || 'Không thể điều chỉnh mã tài sản.' });
+      setCodeErr(err.response?.data?.message || 'Không thể điều chỉnh mã tài sản.');
+    } finally {
+      setSavingCode(false);
     }
   };
 
@@ -288,8 +308,21 @@ export const AssetDetailPage: React.FC = () => {
       tone: 'danger',
     });
     if (!ok) return;
-    await api.delete(`/assets/documents/${docId}`);
-    load();
+    try {
+      await api.delete(`/assets/documents/${docId}`);
+      setMsg({ type: 'ok', text: 'Đã xóa hồ sơ đính kèm.' });
+      load();
+    } catch (err: any) {
+      setMsg({ type: 'err', text: err?.response?.data?.message || 'Không thể xóa hồ sơ đính kèm.' });
+    }
+  };
+
+  const handleDownloadDoc = async (docId: string, originalName: string) => {
+    try {
+      await downloadAuthorizedFile(`/assets/documents/${docId}/download`, originalName);
+    } catch (err: any) {
+      setMsg({ type: 'err', text: err?.message || 'Không thể tải tệp đính kèm.' });
+    }
   };
 
   const handleVerifyChange = async (changeId: string, decision: 'APPROVED' | 'REJECTED') => {
@@ -309,19 +342,23 @@ export const AssetDetailPage: React.FC = () => {
       multiline: true,
     });
     if (notes === null) return;
-    await api.post(`/alerts/changes/${changeId}/verify`, {
-      decision,
-      notes,
-      updateBaseline: decision === 'APPROVED',
-    });
-    setMsg({
-      type: 'ok',
-      text:
-        decision === 'APPROVED'
-          ? 'Đã duyệt thay đổi và cập nhật phiên bản Baseline mới.'
-          : 'Đã từ chối thay đổi; Baseline hiện hành vẫn được giữ nguyên.',
-    });
-    load();
+    try {
+      await api.post(`/alerts/changes/${changeId}/verify`, {
+        decision,
+        notes,
+        updateBaseline: decision === 'APPROVED',
+      });
+      setMsg({
+        type: 'ok',
+        text:
+          decision === 'APPROVED'
+            ? 'Đã duyệt thay đổi và cập nhật phiên bản Baseline mới.'
+            : 'Đã từ chối thay đổi; Baseline hiện hành vẫn được giữ nguyên.',
+      });
+      load();
+    } catch (err: any) {
+      setMsg({ type: 'err', text: err?.response?.data?.message || 'Không thể xác minh thay đổi cấu hình.' });
+    }
   };
 
   return (
@@ -341,12 +378,13 @@ export const AssetDetailPage: React.FC = () => {
             {agent && <AgentStatusBadge status={resolveAgentStatus(agent)} />}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {can('assets.edit_code') && (
             <button
               onClick={() => {
                 setNewCode(asset.assetCode);
                 setCodeReason('');
+                setCodeErr('');
                 setCodeModalOpen(true);
               }}
               className="btn-secondary text-xs"
@@ -635,15 +673,23 @@ export const AssetDetailPage: React.FC = () => {
                     <table className="w-full text-xs">
                       <thead><tr><th className="th-cell w-12 text-center">STT</th><th className="th-cell">Model</th><th className="th-cell">Loại</th><th className="th-cell">Dung lượng</th><th className="th-cell">Serial</th></tr></thead>
                       <tbody>
-                        {(latestSnap.disks || []).map((d: any, idx: number) => (
-                          <tr key={d.id}>
-                            <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
-                            <td className="td-cell text-xs font-medium">{d.model}</td>
-                            <td className="td-cell text-xs">{d.mediaType || '—'}</td>
-                            <td className="td-cell font-mono text-xs">{d.sizeGb} GB</td>
-                            <td className="td-cell font-mono text-xs text-ink-muted">{d.serialNumber || '—'}</td>
+                        {(latestSnap.disks || []).length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="td-cell text-center text-ink-muted py-6">
+                              Chưa có dữ liệu ổ đĩa vật lý.
+                            </td>
                           </tr>
-                        ))}
+                        ) : (
+                          (latestSnap.disks || []).map((d: any, idx: number) => (
+                            <tr key={d.id}>
+                              <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
+                              <td className="td-cell text-xs font-medium">{d.model}</td>
+                              <td className="td-cell text-xs">{d.mediaType || '—'}</td>
+                              <td className="td-cell font-mono text-xs">{d.sizeGb} GB</td>
+                              <td className="td-cell font-mono text-xs text-ink-muted">{d.serialNumber || '—'}</td>
+                            </tr>
+                          ))
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -841,22 +887,32 @@ export const AssetDetailPage: React.FC = () => {
               <div className="panel overflow-hidden border-slate-300/80 border-t-2 border-t-slate-600">
                 <div className="px-4 py-2.5 bg-slate-100/80 border-b border-slate-200 flex items-center gap-2 text-xs font-semibold text-slate-800">
                   <Network className="w-4 h-4 text-slate-600" />
-                  <span>Card mạng & Màn hình</span>
+                  <span>Card mạng ({latestSnap.networkAdapters?.length || 0})</span>
                 </div>
-                <table className="w-full text-xs">
-                  <thead><tr><th className="th-cell w-12 text-center">STT</th><th className="th-cell">Adapter</th><th className="th-cell">MAC</th><th className="th-cell">IP</th><th className="th-cell">Tốc độ / Trạng thái</th></tr></thead>
-                  <tbody>
-                    {(latestSnap.networkAdapters || []).map((n: any, idx: number) => (
-                      <tr key={n.id}>
-                        <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
-                        <td className="td-cell text-xs">{n.name} {n.isVirtual ? '(Ảo)' : ''}</td>
-                        <td className="td-cell font-mono text-xs">{n.macAddress || '—'}</td>
-                        <td className="td-cell font-mono text-xs">{n.ipAddress || '—'}</td>
-                        <td className="td-cell text-xs">{n.speedMbps ? `${n.speedMbps} Mbps` : '—'} • {n.status}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead><tr><th className="th-cell w-12 text-center">STT</th><th className="th-cell">Adapter</th><th className="th-cell">MAC</th><th className="th-cell">IP</th><th className="th-cell">Tốc độ / Trạng thái</th></tr></thead>
+                    <tbody>
+                      {(latestSnap.networkAdapters || []).length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="td-cell text-center text-ink-muted py-6">
+                            Chưa có dữ liệu card mạng.
+                          </td>
+                        </tr>
+                      ) : (
+                        (latestSnap.networkAdapters || []).map((n: any, idx: number) => (
+                          <tr key={n.id}>
+                            <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
+                            <td className="td-cell text-xs">{n.name} {n.isVirtual ? '(Ảo)' : ''}</td>
+                            <td className="td-cell font-mono text-xs">{n.macAddress || '—'}</td>
+                            <td className="td-cell font-mono text-xs">{n.ipAddress || '—'}</td>
+                            <td className="td-cell text-xs">{n.speedMbps ? `${n.speedMbps} Mbps` : '—'} • {n.status}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -926,7 +982,7 @@ export const AssetDetailPage: React.FC = () => {
             <h2 className="text-sm font-semibold">Thông tin hệ điều hành & Trạng thái kích hoạt Windows</h2>
             {os && (
               <Badge
-                label={os.activationStatus === 'ACTIVATED' ? 'Đã kích hoạt (Activated)' : 'Chưa kích hoạt'}
+                label={os.activationStatus === 'ACTIVATED' ? 'Đã kích hoạt' : 'Chưa kích hoạt'}
                 cls={os.activationStatus === 'ACTIVATED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}
               />
             )}
@@ -934,11 +990,11 @@ export const AssetDetailPage: React.FC = () => {
           {os ? (
             <>
               <div className="grid sm:grid-cols-3 gap-4 text-sm">
-                <div><span className="text-xs text-ink-muted block">Product Name</span><span className="font-medium">{os.productName}</span></div>
-                <div><span className="text-xs text-ink-muted block">Edition / Architecture</span><span>{os.edition || '—'} ({os.architecture || '64-bit'})</span></div>
-                <div><span className="text-xs text-ink-muted block">Version / Build</span><span className="font-mono">{os.version || '—'} (Build {os.buildNumber || '—'})</span></div>
-                <div><span className="text-xs text-ink-muted block">License Channel</span><span className="font-mono">{os.licenseChannel || '—'}</span></div>
-                <div><span className="text-xs text-ink-muted block">Partial Product Key (5 ký tự cuối)</span><span className="font-mono font-semibold">*****-*****-*****-*****-{os.partialProductKey || '-----'}</span></div>
+                <div><span className="text-xs text-ink-muted block">Tên hệ điều hành</span><span className="font-medium">{os.productName}</span></div>
+                <div><span className="text-xs text-ink-muted block">Bản phát hành / Kiến trúc</span><span>{os.edition || '—'} ({os.architecture || '64-bit'})</span></div>
+                <div><span className="text-xs text-ink-muted block">Phiên bản / Build</span><span className="font-mono">{os.version || '—'} (Build {os.buildNumber || '—'})</span></div>
+                <div><span className="text-xs text-ink-muted block">Kênh bản quyền</span><span className="font-mono">{os.licenseChannel || '—'}</span></div>
+                <div><span className="text-xs text-ink-muted block">Mã khóa sản phẩm (5 ký tự cuối)</span><span className="font-mono font-semibold">*****-*****-*****-*****-{os.partialProductKey || '-----'}</span></div>
                 <div><span className="text-xs text-ink-muted block">Kiểm tra gần nhất</span><span>{formatDateTime(os.checkedAt)}</span></div>
                 <div className="sm:col-span-3"><span className="text-xs text-ink-muted block">Mô tả License</span><span className="text-xs text-ink-secondary">{os.licenseDescription || '—'}</span></div>
               </div>
@@ -1163,13 +1219,18 @@ export const AssetDetailPage: React.FC = () => {
                       <td className="td-cell text-right">
                         <div className="inline-flex gap-1.5">
                           <button
-                            onClick={() => downloadAuthorizedFile(`/assets/documents/${doc.id}/download`, doc.originalName)}
+                            onClick={() => handleDownloadDoc(doc.id, doc.originalName)}
                             className="btn-secondary px-2.5 py-1 text-xs"
                           >
                             <Download className="w-3.5 h-3.5" /> Tải về
                           </button>
                           {can('assets.documents') && (
-                            <button onClick={() => handleDeleteDoc(doc.id)} className="btn-secondary text-red-600 px-2 py-1 text-xs">
+                            <button
+                              onClick={() => handleDeleteDoc(doc.id)}
+                              className="btn-secondary text-red-600 px-2 py-1 text-xs"
+                              title="Xóa hồ sơ"
+                              aria-label="Xóa hồ sơ"
+                            >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
@@ -1653,6 +1714,11 @@ export const AssetDetailPage: React.FC = () => {
         maxWidth="max-w-md"
       >
         <form onSubmit={handleEditCode} className="space-y-4">
+          {codeErr && (
+            <div className="p-3 rounded bg-red-50 border border-red-200 text-xs text-red-700">
+              {codeErr}
+            </div>
+          )}
           <div className="p-3 rounded bg-amber-50 border border-amber-200 text-xs text-amber-900 flex gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>Mã hiện tại: <strong className="font-mono">{asset.assetCode}</strong>. Hệ thống sẽ kiểm tra tính duy nhất và giữ nguyên chính xác chuỗi bạn nhập.</span>
@@ -1667,7 +1733,9 @@ export const AssetDetailPage: React.FC = () => {
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setCodeModalOpen(false)} className="btn-secondary">Hủy</button>
-            <button type="submit" className="btn-primary">Xác nhận đổi mã</button>
+            <button type="submit" disabled={savingCode} className="btn-primary">
+              {savingCode ? 'Đang lưu...' : 'Xác nhận đổi mã'}
+            </button>
           </div>
         </form>
       </Modal>

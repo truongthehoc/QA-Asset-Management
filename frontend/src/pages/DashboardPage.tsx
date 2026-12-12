@@ -177,13 +177,25 @@ const DonutCard: React.FC<DonutCardProps> = ({
 export const DashboardPage: React.FC = () => {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [alertTab, setAlertTab] = useState<'ALL' | 'ASSET' | 'LICENSE'>('ALL');
 
   const load = (silent = false) => {
-    if (!silent) setLoading(true);
+    if (!silent) {
+      setLoading(true);
+      setLoadError('');
+    }
     api
       .get('/dashboard')
-      .then((res) => setData(res.data))
+      .then((res) => {
+        setData(res.data);
+        setLoadError('');
+      })
+      .catch((err) => {
+        if (!silent) {
+          setLoadError(err?.response?.data?.message || 'Không thể tải dữ liệu tổng quan. Vui lòng thử lại.');
+        }
+      })
       .finally(() => {
         if (!silent) setLoading(false);
       });
@@ -210,6 +222,21 @@ export const DashboardPage: React.FC = () => {
 
   if (loading && !data) {
     return <div className="text-sm text-ink-secondary py-12 text-center">Đang tải dữ liệu tổng quan...</div>;
+  }
+
+  if (loadError && !data) {
+    return (
+      <div className="panel p-8 text-center space-y-3">
+        <div className="w-10 h-10 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+          <AlertTriangle className="w-5 h-5" />
+        </div>
+        <div className="text-sm font-semibold text-ink-primary">Không tải được dữ liệu tổng quan</div>
+        <div className="text-xs text-ink-secondary">{loadError}</div>
+        <button type="button" onClick={() => load()} className="btn-secondary text-xs mx-auto">
+          Thử lại
+        </button>
+      </div>
+    );
   }
 
   const pctOf = (part: number, whole: number) =>
@@ -465,23 +492,29 @@ export const DashboardPage: React.FC = () => {
               Xem chi tiết <ArrowRight className="w-3 h-3" />
             </Link>
           </div>
-          <div className="flex-1 min-h-[180px]">
-            <ResponsiveContainer width="100%" height={190}>
-              <BarChart data={charts.licenseExpiringByMonth || []} margin={{ top: 20, right: 8, left: -16, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis
-                  dataKey="month"
-                  tick={{ fontSize: 11, fill: '#475569' }}
-                  axisLine={{ stroke: '#E2E8F0' }}
-                  tickLine={false}
-                />
-                <YAxis allowDecimals={false} tick={{ fontSize: 10.5, fill: '#64748B' }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={{ borderRadius: 8, borderColor: '#E2E8F0', fontSize: 12 }} />
-                <Bar dataKey="count" name="Số suất hết hạn" fill="#C94BC9" radius={[6, 6, 0, 0]} maxBarSize={32}>
-                  <LabelList dataKey="count" position="top" style={{ fontSize: 11, fontWeight: 600, fill: '#334155' }} />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+          <div className="flex-1 min-h-[180px] flex items-center justify-center">
+            {(charts.licenseExpiringByMonth || []).length === 0 ? (
+              <div className="text-xs text-ink-muted text-center py-8">
+                Không có bản quyền phần mềm nào sắp hết hạn trong kỳ tới.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={190}>
+                <BarChart data={charts.licenseExpiringByMonth || []} margin={{ top: 20, right: 8, left: -16, bottom: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey="month"
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                  />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 10.5, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ borderRadius: 8, borderColor: '#E2E8F0', fontSize: 12 }} />
+                  <Bar dataKey="count" name="Số suất hết hạn" fill="#C94BC9" radius={[6, 6, 0, 0]} maxBarSize={32}>
+                    <LabelList dataKey="count" position="top" style={{ fontSize: 11, fontWeight: 600, fill: '#334155' }} />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>

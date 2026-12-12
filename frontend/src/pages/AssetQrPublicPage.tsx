@@ -25,7 +25,11 @@ export const AssetQrPublicPage: React.FC = () => {
   const [scanOpen, setScanOpen] = useState(false);
 
   useEffect(() => {
-    if (!code) return;
+    if (!code) {
+      setError('Mã QR không hợp lệ hoặc không chứa mã tài sản.');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     axios
@@ -65,8 +69,15 @@ export const AssetQrPublicPage: React.FC = () => {
               </div>
               <div className="font-semibold text-slate-800">Không tìm thấy tài sản</div>
               <p className="text-xs text-slate-500">{error}</p>
-              <div className="pt-2">
-                <Link to="/login" className="btn-primary text-xs">
+              <div className="pt-2 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setScanOpen(true)}
+                  className="btn-primary w-full justify-center text-xs py-2.5"
+                >
+                  <QrCode className="w-3.5 h-3.5" /> Quét mã QR thiết bị khác
+                </button>
+                <Link to="/login" className="btn-secondary w-full justify-center text-xs py-2">
                   Đăng nhập hệ thống quản trị
                 </Link>
               </div>

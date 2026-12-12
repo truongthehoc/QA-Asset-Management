@@ -291,16 +291,24 @@ export const SettingsPage: React.FC = () => {
   const [selectedGroup, setSelectedGroup] = useState<string>('ORG_INFO');
   const [newKeyword, setNewKeyword] = useState('');
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const load = async () => {
-    const res = await api.get('/admin/settings');
-    const list: any[] = res.data || [];
-    setOriginal(list);
-    const map: Record<string, string> = {};
-    for (const s of list) map[s.key] = s.value;
-    setDraft(map);
+    setLoading(true);
+    try {
+      const res = await api.get('/admin/settings');
+      const list: any[] = res.data || [];
+      setOriginal(list);
+      const map: Record<string, string> = {};
+      for (const s of list) map[s.key] = s.value;
+      setDraft(map);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Không thể tải tham số cấu hình hệ thống.' });
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -438,11 +446,11 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Split Layout 2:8 matching RolesPage */}
-      <div className="grid grid-cols-1 lg:grid-cols-10 gap-4 items-start">
-        {/* LEFT PANEL (2/10): Nhóm cấu hình */}
-        <div className="lg:col-span-2 panel overflow-hidden">
-          <div className="px-4 h-[76px] border-b border-line bg-slate-50/50 flex flex-col justify-center">
+      {/* Split Layout 3:9 matching RolesPage */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* LEFT PANEL (3/12): Nhóm cấu hình */}
+        <div className="lg:col-span-3 panel overflow-hidden">
+          <div className="px-4 py-3 min-h-[76px] border-b border-line bg-slate-50/50 flex flex-col justify-center">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-ink-primary truncate">Nhóm cấu hình</h2>
               <Badge label={`${GROUP_LIST.length}`} cls="bg-brand-soft text-brand border-sky-200" />
@@ -505,10 +513,10 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* RIGHT PANEL (8/10): Chi tiết tham số nhóm đang chọn */}
-        <div className="lg:col-span-8 panel overflow-hidden">
-          {/* Matched 76px Header */}
-          <div className="px-5 h-[76px] border-b border-line bg-slate-50/50 flex items-center justify-between gap-3">
+        {/* RIGHT PANEL (9/12): Chi tiết tham số nhóm đang chọn */}
+        <div className="lg:col-span-9 panel overflow-hidden">
+          {/* Matched Header */}
+          <div className="px-5 py-3 min-h-[76px] border-b border-line bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <ActiveIcon className="w-4 h-4 text-brand shrink-0" />
@@ -575,11 +583,24 @@ export const SettingsPage: React.FC = () => {
                   <tr>
                     <th className="th-cell w-12 text-center">STT</th>
                     <th className="th-cell">Tham số cấu hình</th>
-                    <th className="th-cell sm:w-[52%] sm:min-w-[440px]">Giá trị thiết lập</th>
+                    <th className="th-cell sm:w-[52%] md:min-w-[320px]">Giá trị thiết lập</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {groupItems.map((s, idx) => {
+                  {loading && original.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="td-cell text-center text-ink-muted py-8">
+                        Đang tải tham số cấu hình hệ thống...
+                      </td>
+                    </tr>
+                  ) : groupItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="td-cell text-center text-ink-muted py-8">
+                        Chưa có tham số cấu hình trong nhóm này.
+                      </td>
+                    </tr>
+                  ) : (
+                    groupItems.map((s, idx) => {
                     const meta = FIELD_META[s.key] || {
                       label: s.key,
                       help: s.description || '',
@@ -673,7 +694,7 @@ export const SettingsPage: React.FC = () => {
                                 updateValue(s.key, ordered.join(','));
                               };
                               return (
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:min-w-[460px]">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                   {QR_FIELD_OPTIONS.map((opt) => {
                                     const checked = selectedFields.has(opt.key);
                                     return (
@@ -713,7 +734,7 @@ export const SettingsPage: React.FC = () => {
                                 updateValue(s.key, ordered.join(','));
                               };
                               return (
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:min-w-[460px]">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                   {DOC_HEADER_FIELD_OPTIONS.map((opt) => {
                                     const checked = selectedFields.has(opt.key);
                                     return (
@@ -858,7 +879,8 @@ export const SettingsPage: React.FC = () => {
                         </td>
                       </tr>
                     );
-                  })}
+                  })
+                  )}
                 </tbody>
               </table>
               {selectedGroup === 'ASSET_CODE' && (
@@ -889,7 +911,7 @@ export const SettingsPage: React.FC = () => {
                       Xem trước phần đầu Biên bản bàn giao / điều chuyển theo cấu hình hiện tại:
                     </div>
                     <div className="bg-white border border-slate-300 rounded-lg p-4 max-w-3xl">
-                      <div className="grid grid-cols-2 gap-4 pb-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-2">
                         <div className="flex items-start gap-3">
                           {headerSet.has('logo') && orgLogo && (
                             <img src={orgLogo} alt="Logo" className="h-11 w-16 object-contain shrink-0" />

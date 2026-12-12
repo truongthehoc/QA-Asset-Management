@@ -14,12 +14,20 @@ export const AssetCategoriesPage: React.FC = () => {
   const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState({ code: '', name: '', description: '' });
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [formErr, setFormErr] = useState('');
 
   const load = async () => {
-    const res = await api.get('/admin/meta');
-    setItems(res.data.categories || []);
+    setLoading(true);
+    try {
+      const res = await api.get('/admin/meta');
+      setItems(res.data.categories || []);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Không thể tải danh mục nhóm tài sản.' });
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -82,7 +90,7 @@ export const AssetCategoriesPage: React.FC = () => {
     setFeedback(null);
     try {
       await api.delete(`/admin/asset-categories/${cat.id}`);
-      setFeedback({ type: 'err', text: `Đã xóa nhóm tài sản "${cat.name}".` });
+      setFeedback({ type: 'ok', text: `Đã xóa nhóm tài sản "${cat.name}".` });
       load();
     } catch (err: any) {
       setFeedback({
@@ -154,10 +162,16 @@ export const AssetCategoriesPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {loading ? (
                 <tr>
                   <td colSpan={can('admin.catalogs') ? 7 : 6} className="td-cell text-center text-ink-muted py-8">
-                    Chưa có dữ liệu nhóm tài sản.
+                    Đang tải danh mục nhóm tài sản...
+                  </td>
+                </tr>
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={can('admin.catalogs') ? 7 : 6} className="td-cell text-center text-ink-muted py-8">
+                    Không tìm thấy nhóm tài sản nào phù hợp.
                   </td>
                 </tr>
               ) : (

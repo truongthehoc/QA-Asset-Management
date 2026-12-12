@@ -21,6 +21,13 @@ const LICENSE_STATUS_FILTERS = [
   { key: 'REVOKED', label: 'Đã thu hồi' },
 ] as const;
 
+const WIN_ACTIVATION_LABELS: Record<string, string> = {
+  ACTIVATED: 'Đã kích hoạt',
+  NOT_ACTIVATED: 'Chưa kích hoạt',
+  NOTIFICATION: 'Cảnh báo bản quyền',
+  UNKNOWN: 'Không xác định',
+};
+
 export const SoftwarePage: React.FC = () => {
   const { can } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -37,6 +44,8 @@ export const SoftwarePage: React.FC = () => {
   const [licenseStatusFilter, setLicenseStatusFilter] = useState(searchParams.get('status') || '');
   const [licenseSearch, setLicenseSearch] = useState('');
   const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const setTab = (next: 'licenses' | 'catalog' | 'windows' | 'check') => {
     setTabState(next);
@@ -56,14 +65,22 @@ export const SoftwarePage: React.FC = () => {
   }, [searchParams]);
 
   const load = async (q = '') => {
-    const [lRes, cRes, wRes] = await Promise.all([
-      api.get('/software/licenses'),
-      api.get('/software/catalog', { params: q ? { search: q } : {} }),
-      api.get('/software/windows'),
-    ]);
-    setLicenses(lRes.data || []);
-    setCatalog(cRes.data || []);
-    setWindowsList(wRes.data || []);
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [lRes, cRes, wRes] = await Promise.all([
+        api.get('/software/licenses'),
+        api.get('/software/catalog', { params: q ? { search: q } : {} }),
+        api.get('/software/windows'),
+      ]);
+      setLicenses(lRes.data || []);
+      setCatalog(cRes.data || []);
+      setWindowsList(wRes.data || []);
+    } catch (err: any) {
+      setLoadError(err?.response?.data?.message || 'Không thể tải dữ liệu phần mềm & bản quyền. Vui lòng thử lại.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -115,6 +132,12 @@ export const SoftwarePage: React.FC = () => {
           )
         }
       />
+
+      {loadError && (
+        <div className="p-3 rounded-md border bg-red-50 border-red-200 text-red-700 text-xs">
+          {loadError}
+        </div>
+      )}
 
       <div className="flex gap-1 border-b border-line overflow-x-auto">
         <button
@@ -196,7 +219,9 @@ export const SoftwarePage: React.FC = () => {
           <div className="panel overflow-hidden">
             {/* Mobile Card List */}
             <div className="md:hidden divide-y divide-line">
-              {licensesPg.totalItems === 0 ? (
+              {loading ? (
+                <div className="p-8 text-center text-xs text-ink-muted">Đang tải dữ liệu bản quyền...</div>
+              ) : licensesPg.totalItems === 0 ? (
                 <div className="p-8 text-center text-xs text-ink-muted">
                   Chưa có bản quyền phần mềm nào.
                 </div>
@@ -243,7 +268,13 @@ export const SoftwarePage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {licensesPg.totalItems === 0 ? (
+                  {loading ? (
+                    <tr>
+                      <td colSpan={9} className="td-cell text-center text-ink-muted py-10">
+                        Đang tải dữ liệu bản quyền...
+                      </td>
+                    </tr>
+                  ) : licensesPg.totalItems === 0 ? (
                     <tr>
                       <td colSpan={9} className="td-cell text-center text-ink-muted py-10">
                         Chưa có bản quyền phần mềm nào. Bấm <strong>Thêm bản quyền phần mềm</strong> để bắt đầu quản lý.
@@ -340,6 +371,7 @@ export const SoftwarePage: React.FC = () => {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              catalogPg.setPage(1);
               load(search);
             }}
             className="panel p-3 flex gap-2 max-w-lg"
@@ -354,7 +386,12 @@ export const SoftwarePage: React.FC = () => {
           <div className="panel overflow-hidden">
             {/* Mobile Card View */}
             <div className="md:hidden divide-y divide-line">
-              {catalogPg.paginated.map((s) => (
+              {loading ? (
+                <div className="p-8 text-center text-xs text-ink-muted">Đang tải danh sách phần mềm cài đặt...</div>
+              ) : catalogPg.totalItems === 0 ? (
+                <div className="p-8 text-center text-xs text-ink-muted">Không tìm thấy phần mềm cài đặt nào.</div>
+              ) : (
+                catalogPg.paginated.map((s) => (
                 <div key={s.displayName} className={`p-3.5 space-y-2 ${s.isUnauthorized ? 'bg-red-50/40' : ''}`}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -382,7 +419,8 @@ export const SoftwarePage: React.FC = () => {
                     )}
                   </div>
                 </div>
-              ))}
+              ))
+              )}
             </div>
 
             {/* Desktop Table */}
@@ -400,7 +438,20 @@ export const SoftwarePage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {catalogPg.paginated.map((s, idx) => (
+                  {loading ? (
+                    <tr>
+                      <td colSpan={7} className="td-cell text-center text-ink-muted py-10">
+                        Đang tải danh sách phần mềm cài đặt...
+                      </td>
+                    </tr>
+                  ) : catalogPg.totalItems === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="td-cell text-center text-ink-muted py-10">
+                        Không tìm thấy phần mềm cài đặt nào.
+                      </td>
+                    </tr>
+                  ) : (
+                    catalogPg.paginated.map((s, idx) => (
                     <tr key={s.displayName} className={s.isUnauthorized ? 'bg-red-50/40' : 'hover:bg-slate-50/70'}>
                       <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{catalogPg.startIndex + idx + 1}</td>
                       <td className="td-cell font-medium">{s.displayName}</td>
@@ -428,7 +479,8 @@ export const SoftwarePage: React.FC = () => {
                         )}
                       </td>
                     </tr>
-                  ))}
+                  ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -449,39 +501,45 @@ export const SoftwarePage: React.FC = () => {
         <div className="panel overflow-hidden">
           {/* Mobile Card View */}
           <div className="md:hidden divide-y divide-line">
-            {windowsPg.paginated.map((w) => (
-              <div key={w.agentId} className="p-3.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    {w.assetId ? (
-                      <Link to={`/assets/${w.assetId}`} className="font-mono text-xs font-bold text-brand hover:underline">
-                        {w.assetCode}
-                      </Link>
+            {loading ? (
+              <div className="p-8 text-center text-xs text-ink-muted">Đang tải trạng thái Windows...</div>
+            ) : windowsPg.totalItems === 0 ? (
+              <div className="p-8 text-center text-xs text-ink-muted">Chưa có dữ liệu trạng thái Windows từ Agent.</div>
+            ) : (
+              windowsPg.paginated.map((w) => (
+                <div key={w.agentId} className="p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      {w.assetId ? (
+                        <Link to={`/assets/${w.assetId}`} className="font-mono text-xs font-bold text-brand hover:underline">
+                          {w.assetCode}
+                        </Link>
+                      ) : (
+                        <span className="text-xs text-amber-700 font-medium">Chưa duyệt</span>
+                      )}
+                      <span className="font-mono text-xs text-ink-muted ml-1.5">({w.hostname})</span>
+                    </div>
+                    {w.activationStatus === 'ACTIVATED' ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Đã kích hoạt
+                      </span>
                     ) : (
-                      <span className="text-xs text-amber-700 font-medium">Chưa duyệt</span>
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
+                        <AlertTriangle className="w-3.5 h-3.5" /> {WIN_ACTIVATION_LABELS[w.activationStatus] || w.activationStatus}
+                      </span>
                     )}
-                    <span className="font-mono text-xs text-ink-muted ml-1.5">({w.hostname})</span>
                   </div>
-                  {w.activationStatus === 'ACTIVATED' ? (
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Activated
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
-                      <AlertTriangle className="w-3.5 h-3.5" /> {w.activationStatus}
-                    </span>
-                  )}
+                  <div className="text-xs font-medium text-ink-primary">{w.productName} ({w.architecture})</div>
+                  <div className="text-[11px] text-ink-secondary font-mono">
+                    {w.version} / {w.buildNumber} • {w.licenseChannel} • *****-{w.partialProductKey}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-ink-muted">
+                    <span>{w.department}</span>
+                    <span>{formatDateTime(w.checkedAt)}</span>
+                  </div>
                 </div>
-                <div className="text-xs font-medium text-ink-primary">{w.productName} ({w.architecture})</div>
-                <div className="text-[11px] text-ink-secondary font-mono">
-                  {w.version} / {w.buildNumber} • {w.licenseChannel} • *****-{w.partialProductKey}
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-ink-muted">
-                  <span>{w.department}</span>
-                  <span>{formatDateTime(w.checkedAt)}</span>
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
 
           {/* Desktop Table */}
@@ -500,35 +558,49 @@ export const SoftwarePage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {windowsPg.paginated.map((w, idx) => (
-                  <tr key={w.agentId} className="hover:bg-slate-50/70">
-                    <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{windowsPg.startIndex + idx + 1}</td>
-                    <td className="td-cell">
-                      {w.assetId ? (
-                        <Link to={`/assets/${w.assetId}`} className="font-mono text-xs font-semibold text-brand hover:underline block">{w.assetCode}</Link>
-                      ) : (
-                        <span className="text-xs text-amber-700 font-medium">Chưa duyệt</span>
-                      )}
-                      <span className="font-mono text-xs text-ink-muted">{w.hostname}</span>
+                {loading ? (
+                  <tr>
+                    <td colSpan={8} className="td-cell text-center text-ink-muted py-10">
+                      Đang tải trạng thái Windows...
                     </td>
-                    <td className="td-cell text-xs">{w.department}</td>
-                    <td className="td-cell text-xs font-medium">{w.productName} ({w.architecture})</td>
-                    <td className="td-cell font-mono text-xs">{w.version} / {w.buildNumber}</td>
-                    <td className="td-cell font-mono text-xs">{w.licenseChannel} • *****-{w.partialProductKey}</td>
-                    <td className="td-cell">
-                      {w.activationStatus === 'ACTIVATED' ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Activated
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
-                          <AlertTriangle className="w-3.5 h-3.5" /> {w.activationStatus}
-                        </span>
-                      )}
-                    </td>
-                    <td className="td-cell text-xs text-ink-secondary">{formatDateTime(w.checkedAt)}</td>
                   </tr>
-                ))}
+                ) : windowsPg.totalItems === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="td-cell text-center text-ink-muted py-10">
+                      Chưa có dữ liệu trạng thái Windows từ Agent.
+                    </td>
+                  </tr>
+                ) : (
+                  windowsPg.paginated.map((w, idx) => (
+                    <tr key={w.agentId} className="hover:bg-slate-50/70">
+                      <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{windowsPg.startIndex + idx + 1}</td>
+                      <td className="td-cell">
+                        {w.assetId ? (
+                          <Link to={`/assets/${w.assetId}`} className="font-mono text-xs font-semibold text-brand hover:underline block">{w.assetCode}</Link>
+                        ) : (
+                          <span className="text-xs text-amber-700 font-medium">Chưa duyệt</span>
+                        )}
+                        <span className="font-mono text-xs text-ink-muted">{w.hostname}</span>
+                      </td>
+                      <td className="td-cell text-xs">{w.department}</td>
+                      <td className="td-cell text-xs font-medium">{w.productName} ({w.architecture})</td>
+                      <td className="td-cell font-mono text-xs">{w.version} / {w.buildNumber}</td>
+                      <td className="td-cell font-mono text-xs">{w.licenseChannel} • *****-{w.partialProductKey}</td>
+                      <td className="td-cell">
+                        {w.activationStatus === 'ACTIVATED' ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Đã kích hoạt
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
+                            <AlertTriangle className="w-3.5 h-3.5" /> {WIN_ACTIVATION_LABELS[w.activationStatus] || w.activationStatus}
+                          </span>
+                        )}
+                      </td>
+                      <td className="td-cell text-xs text-ink-secondary">{formatDateTime(w.checkedAt)}</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -546,7 +618,11 @@ export const SoftwarePage: React.FC = () => {
       {/* TAB 4: CẦN KIỂM TRA & HẾT HẠN */}
       {tab === 'check' && (
         <div className="space-y-3">
-          {needCheckList.length === 0 ? (
+          {loading ? (
+            <div className="panel p-8 text-center text-xs text-ink-muted">
+              Đang kiểm tra trạng thái bản quyền & chính sách phần mềm...
+            </div>
+          ) : needCheckList.length === 0 ? (
             <div className="panel p-8 text-center text-sm text-emerald-700">
               Không phát hiện bản quyền hết hạn, phần mềm vi phạm chính sách hay Windows chưa kích hoạt.
             </div>
@@ -579,7 +655,7 @@ export const SoftwarePage: React.FC = () => {
                       <>
                         <div className="text-sm font-semibold text-ink-primary">Windows chưa kích hoạt trên {entry.item.assetCode} ({entry.item.hostname})</div>
                         <div className="text-xs text-ink-secondary mt-0.5">
-                          {entry.item.productName} {entry.item.version} • Trạng thái: {entry.item.activationStatus} • Phòng ban: {entry.item.department}
+                          {entry.item.productName} {entry.item.version} • Trạng thái: {WIN_ACTIVATION_LABELS[entry.item.activationStatus] || entry.item.activationStatus} • Phòng ban: {entry.item.department}
                         </div>
                       </>
                     )}

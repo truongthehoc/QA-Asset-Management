@@ -103,6 +103,12 @@ export const TransferActionPage: React.FC = () => {
           }
         }
       })
+      .catch((err: any) => {
+        setNotice({
+          type: 'err',
+          text: err?.response?.data?.message || 'Không thể tải danh sách tài sản và danh mục. Vui lòng tải lại trang.',
+        });
+      })
       .finally(() => setLoading(false));
   }, [initialAssetId, initialModeParam]);
 
@@ -276,7 +282,10 @@ export const TransferActionPage: React.FC = () => {
       reason: '',
       notes: '',
     });
-    api.get('/assets').then((r) => setAssets((r.data || []).filter((a: any) => a.status !== 'DISPOSED')));
+    api
+      .get('/assets')
+      .then((r) => setAssets((r.data || []).filter((a: any) => a.status !== 'DISPOSED')))
+      .catch(() => {});
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -600,8 +609,8 @@ export const TransferActionPage: React.FC = () => {
             icon: ArrowLeftRight,
             disabled: Boolean(selectedAsset && !isCurrentlyAllocated),
             disabledHint: 'Tài sản chưa được cấp phát — chỉ có thể chọn Cấp phát',
-            baseCls: 'border-sky-200 bg-gradient-to-br from-sky-50/80 via-white to-indigo-50/60 hover:border-sky-400',
-            activeCls: 'border-[#006E96] bg-gradient-to-br from-sky-100/90 via-sky-50 to-indigo-50 ring-2 ring-[#006E96]/25 shadow-sm',
+            baseCls: 'border-sky-200 bg-gradient-to-br from-sky-50/80 via-white to-cyan-50/60 hover:border-sky-400',
+            activeCls: 'border-[#006E96] bg-gradient-to-br from-sky-100/90 via-sky-50 to-cyan-50 ring-2 ring-[#006E96]/25 shadow-sm',
             iconCls: 'bg-[#006E96] text-white',
             titleCls: 'text-sky-950',
           },
@@ -687,6 +696,8 @@ export const TransferActionPage: React.FC = () => {
                       setForm((p) => ({ ...p, assetId: '' }));
                     }}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    title="Bỏ chọn tài sản"
+                    aria-label="Bỏ chọn tài sản"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -788,6 +799,8 @@ export const TransferActionPage: React.FC = () => {
                         setForm((p) => ({ ...p, employeeId: '' }));
                       }}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      title="Bỏ chọn nhân viên"
+                      aria-label="Bỏ chọn nhân viên"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -1010,7 +1023,7 @@ export const TransferActionPage: React.FC = () => {
 
         {/* Right column: Live Summary & Submit */}
         <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-20">
-          <div className="rounded-xl border border-indigo-200/80 bg-gradient-to-b from-indigo-50/60 via-white to-slate-50/80 p-5 space-y-4 shadow-xs">
+          <div className="rounded-xl border border-sky-200/80 bg-gradient-to-b from-sky-50/60 via-white to-slate-50/80 p-5 space-y-4 shadow-xs">
             <div className="flex items-center justify-between border-b border-line pb-2.5">
               <h3 className="text-sm font-semibold text-ink-primary">Tóm tắt biên bản</h3>
               <span
@@ -1018,8 +1031,8 @@ export const TransferActionPage: React.FC = () => {
                   mode === 'RETURN'
                     ? 'bg-red-50 text-red-700 border border-red-200'
                     : mode === 'TRANSFER'
-                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                      : 'bg-sky-50 text-brand border border-sky-200'
+                      ? 'bg-sky-100/80 text-[#006E96] border border-sky-300'
+                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                 }`}
               >
                 {mode === 'HANDOVER' ? 'Cấp phát mới' : mode === 'TRANSFER' ? 'Điều chuyển' : 'Thu hồi về kho'}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -109,6 +109,8 @@ export const ContractCreatePage: React.FC = () => {
     return () => clearTimeout(t);
   }, [error]);
 
+  const createdContractIdRef = useRef<string | null>(null);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim()) {
@@ -118,19 +120,34 @@ export const ContractCreatePage: React.FC = () => {
     setSubmitting(true);
     setError('');
     try {
-      const res = await api.post('/contracts', {
-        ...form,
-        contractValue: form.contractValue ? Number(form.contractValue) : 0,
-        remindDaysBefore: Math.max(1, Number(form.remindDaysBefore) || 30),
-      });
-      const createdId = res.data.id;
-      for (const att of attachments) {
+      let createdId = createdContractIdRef.current;
+      if (!createdId) {
+        const res = await api.post('/contracts', {
+          ...form,
+          contractValue: form.contractValue ? Number(form.contractValue) : 0,
+          remindDaysBefore: Math.max(1, Number(form.remindDaysBefore) || 30),
+        });
+        createdId = res.data.id;
+        createdContractIdRef.current = createdId;
+      }
+      const remaining = [...attachments];
+      while (remaining.length > 0 && createdId) {
+        const att = remaining[0];
         const fd = new FormData();
         fd.append('file', att.file);
         fd.append('docType', att.docType);
-        await api.post(`/contracts/${createdId}/documents`, fd, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
+        try {
+          await api.post(`/contracts/${createdId}/documents`, fd, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          });
+          remaining.shift();
+        } catch (uploadErr: any) {
+          setAttachments(remaining);
+          setError(
+            `Đã tạo hợp đồng nhưng tải tệp "${att.file.name}" thất bại (${uploadErr?.response?.data?.message || 'Lỗi mạng'}). Nhấn Lưu lại để chỉ tải các tệp còn lại.`,
+          );
+          return;
+        }
       }
       navigate(`/contracts/${createdId}`);
     } catch (err: any) {
@@ -416,6 +433,8 @@ export const ContractCreatePage: React.FC = () => {
                         type="button"
                         onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
                         className="p-1 text-ink-muted hover:text-red-600 rounded"
+                        title="Bỏ tệp này"
+                        aria-label="Bỏ tệp này"
                       >
                         <X className="w-4 h-4" />
                       </button>

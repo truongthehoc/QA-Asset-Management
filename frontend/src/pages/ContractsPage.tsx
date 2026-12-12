@@ -38,12 +38,19 @@ export const ContractsPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('');
   const [supplierFilter, setSupplierFilter] = useState('');
   const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   useEffect(() => {
-    Promise.allSettled([api.get('/contracts'), api.get('/admin/suppliers')]).then(([cRes, sRes]) => {
-      if (cRes.status === 'fulfilled') setContracts(cRes.value.data || []);
-      if (sRes.status === 'fulfilled') setSuppliers(sRes.value.data || []);
-    });
+    setLoading(true);
+    setLoadError('');
+    Promise.allSettled([api.get('/contracts'), api.get('/admin/suppliers')])
+      .then(([cRes, sRes]) => {
+        if (cRes.status === 'fulfilled') setContracts(cRes.value.data || []);
+        else setLoadError('Không thể tải danh sách hợp đồng. Vui lòng thử lại.');
+        if (sRes.status === 'fulfilled') setSuppliers(sRes.value.data || []);
+      })
+      .finally(() => setLoading(false));
   }, []);
 
   const filtered = useMemo(() => {
@@ -88,6 +95,12 @@ export const ContractsPage: React.FC = () => {
           )
         }
       />
+
+      {loadError && (
+        <div className="p-3 rounded-md border bg-red-50 border-red-200 text-red-700 text-xs">
+          {loadError}
+        </div>
+      )}
 
       {/* 4 KPI TÓM TẮT */}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3.5">
@@ -245,7 +258,9 @@ export const ContractsPage: React.FC = () => {
       <div className="panel overflow-hidden">
         {/* Mobile Card View */}
         <div className="md:hidden divide-y divide-line">
-          {pg.totalItems === 0 ? (
+          {loading ? (
+            <div className="p-8 text-center text-xs text-ink-muted">Đang tải danh sách hợp đồng...</div>
+          ) : pg.totalItems === 0 ? (
             <div className="p-8 text-center text-xs text-ink-muted">
               Chưa có hợp đồng nào phù hợp.
             </div>
@@ -297,7 +312,13 @@ export const ContractsPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {pg.totalItems === 0 ? (
+              {loading ? (
+                <tr>
+                  <td colSpan={8} className="td-cell text-center text-ink-muted py-10">
+                    Đang tải danh sách hợp đồng...
+                  </td>
+                </tr>
+              ) : pg.totalItems === 0 ? (
                 <tr>
                   <td colSpan={8} className="td-cell text-center text-ink-muted py-10">
                     Chưa có hợp đồng nào. Bấm <strong>Thêm hợp đồng</strong> để khởi tạo.

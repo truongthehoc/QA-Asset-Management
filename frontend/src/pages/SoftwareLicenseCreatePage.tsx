@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -105,6 +105,8 @@ export const SoftwareLicenseCreatePage: React.FC = () => {
     return () => clearTimeout(t);
   }, [error]);
 
+  const createdLicenseIdRef = useRef<string | null>(null);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) {
@@ -114,19 +116,34 @@ export const SoftwareLicenseCreatePage: React.FC = () => {
     setSubmitting(true);
     setError('');
     try {
-      const res = await api.post('/software/licenses', {
-        ...form,
-        totalSeats: Math.max(1, Number(form.totalSeats) || 1),
-        purchasePrice: form.purchasePrice ? Number(form.purchasePrice) : 0,
-      });
-      const createdId = res.data.id;
-      for (const att of attachments) {
+      let createdId = createdLicenseIdRef.current;
+      if (!createdId) {
+        const res = await api.post('/software/licenses', {
+          ...form,
+          totalSeats: Math.max(1, Number(form.totalSeats) || 1),
+          purchasePrice: form.purchasePrice ? Number(form.purchasePrice) : 0,
+        });
+        createdId = res.data.id;
+        createdLicenseIdRef.current = createdId;
+      }
+      const remaining = [...attachments];
+      while (remaining.length > 0 && createdId) {
+        const att = remaining[0];
         const fd = new FormData();
         fd.append('file', att.file);
         fd.append('docType', att.docType);
-        await api.post(`/software/licenses/${createdId}/documents`, fd, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
+        try {
+          await api.post(`/software/licenses/${createdId}/documents`, fd, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          });
+          remaining.shift();
+        } catch (uploadErr: any) {
+          setAttachments(remaining);
+          setError(
+            `Đã tạo bản quyền phần mềm nhưng tải tệp "${att.file.name}" thất bại (${uploadErr?.response?.data?.message || 'Lỗi mạng'}). Nhấn Lưu lại để chỉ tải các tệp còn lại.`,
+          );
+          return;
+        }
       }
       navigate(`/software/licenses/${createdId}`);
     } catch (err: any) {
@@ -418,6 +435,7 @@ export const SoftwareLicenseCreatePage: React.FC = () => {
                         onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
                         className="p-1 text-ink-muted hover:text-red-600 rounded"
                         title="Bỏ tệp này"
+                        aria-label="Bỏ tệp này"
                       >
                         <X className="w-4 h-4" />
                       </button>

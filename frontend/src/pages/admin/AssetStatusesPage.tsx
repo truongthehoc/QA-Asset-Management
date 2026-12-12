@@ -33,13 +33,21 @@ export const AssetStatusesPage: React.FC = () => {
     description: '',
   });
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [formErr, setFormErr] = useState('');
 
   const load = async () => {
-    const res = await api.get('/admin/asset-statuses');
-    setItems(Array.isArray(res.data) ? res.data : []);
+    setLoading(true);
+    try {
+      const res = await api.get('/admin/asset-statuses');
+      setItems(Array.isArray(res.data) ? res.data : []);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Không thể tải danh mục trạng thái tài sản.' });
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -112,7 +120,7 @@ export const AssetStatusesPage: React.FC = () => {
       await api.patch(`/admin/asset-statuses/${st.id}/active`, { isActive: nextActive });
       await Promise.all([load(), refresh()]);
       setFeedback({
-        type: nextActive ? 'ok' : 'err',
+        type: 'ok',
         text: `Đã ${nextActive ? 'kích hoạt' : 'ngưng sử dụng'} trạng thái "${st.name}".`,
       });
     } catch (err: any) {
@@ -136,7 +144,7 @@ export const AssetStatusesPage: React.FC = () => {
     setFeedback(null);
     try {
       await api.delete(`/admin/asset-statuses/${st.id}`);
-      setFeedback({ type: 'err', text: `Đã xóa trạng thái tài sản "${st.name}".` });
+      setFeedback({ type: 'ok', text: `Đã xóa trạng thái tài sản "${st.name}".` });
       await Promise.all([load(), refresh()]);
     } catch (err: any) {
       setFeedback({
@@ -209,10 +217,16 @@ export const AssetStatusesPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {loading && items.length === 0 ? (
                 <tr>
                   <td colSpan={can('admin.catalogs') ? 8 : 7} className="td-cell text-center text-ink-muted py-8">
-                    Chưa có dữ liệu trạng thái tài sản.
+                    Đang tải danh mục trạng thái tài sản...
+                  </td>
+                </tr>
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={can('admin.catalogs') ? 8 : 7} className="td-cell text-center text-ink-muted py-8">
+                    Không tìm thấy trạng thái tài sản nào phù hợp.
                   </td>
                 </tr>
               ) : (
@@ -261,6 +275,7 @@ export const AssetStatusesPage: React.FC = () => {
                           type="button"
                           role="switch"
                           aria-checked={s.isActive}
+                          aria-label={s.isActive ? `Ngưng trạng thái ${s.name}` : `Kích hoạt trạng thái ${s.name}`}
                           disabled={!can('admin.catalogs') || togglingId === s.id}
                           onClick={() => handleToggleActive(s)}
                           title={s.isActive ? 'Đang kích hoạt — nhấn để ngưng' : 'Đang ngưng — nhấn để kích hoạt'}
@@ -449,6 +464,8 @@ export const AssetStatusesPage: React.FC = () => {
                 type="button"
                 role="switch"
                 aria-checked={form.isActive}
+                aria-label="Chuyển đổi trạng thái kích hoạt"
+                title={form.isActive ? 'Nhấn để ngưng sử dụng' : 'Nhấn để kích hoạt'}
                 onClick={() => setForm({ ...form, isActive: !form.isActive })}
                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-brand/30 cursor-pointer ${
                   form.isActive ? 'bg-emerald-500' : 'bg-slate-300'

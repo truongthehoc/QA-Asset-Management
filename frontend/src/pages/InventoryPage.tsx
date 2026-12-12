@@ -18,17 +18,32 @@ export const InventoryPage: React.FC = () => {
   const [cameraScanOpen, setCameraScanOpen] = useState(false);
   const [qrInput, setQrInput] = useState('');
   const [scanMsg, setScanMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [createErr, setCreateErr] = useState('');
 
   const [newForm, setNewForm] = useState({ name: '', departmentId: '', dueDate: '', notes: '' });
 
-  const loadSessions = async (selectId?: string) => {
-    const [sRes, mRes] = await Promise.all([api.get('/inventory/sessions'), api.get('/admin/meta')]);
-    setSessions(sRes.data);
-    setMeta(mRes.data);
-    const idToLoad = selectId || activeSession?.id || sRes.data[0]?.id;
-    if (idToLoad) {
-      const det = await api.get(`/inventory/sessions/${idToLoad}`);
-      setActiveSession(det.data);
+  const loadSessions = async (selectId?: string, silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const [sRes, mRes] = await Promise.all([api.get('/inventory/sessions'), api.get('/admin/meta')]);
+      setSessions(sRes.data || []);
+      setMeta(mRes.data || { departments: [], assetTypes: [] });
+      const idToLoad = selectId || activeSession?.id || sRes.data?.[0]?.id;
+      if (idToLoad) {
+        const det = await api.get(`/inventory/sessions/${idToLoad}`);
+        setActiveSession(det.data);
+      }
+    } catch (err: any) {
+      setScanMsg({
+        type: 'err',
+        text: err?.response?.data?.message || 'Không thể tải danh sách đợt kiểm kê. Vui lòng thử lại.',
+      });
+    } finally {
+      if (!silent) setLoading(false);
     }
   };
 
@@ -44,22 +59,33 @@ export const InventoryPage: React.FC = () => {
 
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await api.post('/inventory/sessions', newForm);
-    setCreateOpen(false);
-    setNewForm({ name: '', departmentId: '', dueDate: '', notes: '' });
-    loadSessions(res.data.id);
+    setCreateErr('');
+    setSubmitting(true);
+    try {
+      const res = await api.post('/inventory/sessions', newForm);
+      setCreateOpen(false);
+      setNewForm({ name: '', departmentId: '', dueDate: '', notes: '' });
+      loadSessions(res.data.id, true);
+    } catch (err: any) {
+      setCreateErr(err?.response?.data?.message || 'Không thể khởi tạo đợt kiểm kê.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const submitInventoryScanCode = async (codeValue: string) => {
-    if (!activeSession || !codeValue.trim()) return;
+    if (!activeSession || !codeValue.trim() || scanning) return;
     setScanMsg(null);
+    setScanning(true);
     try {
       const res = await api.post(`/inventory/sessions/${activeSession.id}/scan`, { code: codeValue.trim() });
       setScanMsg({ type: 'ok', text: `Đã xác nhận kiểm kê tài sản ${res.data.asset?.assetCode} (${res.data.asset?.name}).` });
       setQrInput('');
-      loadSessions(activeSession.id);
+      loadSessions(activeSession.id, true);
     } catch (err: any) {
       setScanMsg({ type: 'err', text: err.response?.data?.message || 'Không tìm thấy mã tài sản.' });
+    } finally {
+      setScanning(false);
     }
   };
 
@@ -83,12 +109,16 @@ export const InventoryPage: React.FC = () => {
       if (promptRes === null) return;
       notes = promptRes;
     }
-    await api.patch(`/inventory/items/${item.id}`, { status, discrepancyNotes: notes });
-    loadSessions(activeSession.id);
+    try {
+      await api.patch(`/inventory/items/${item.id}`, { status, discrepancyNotes: notes });
+      loadSessions(activeSession.id, true);
+    } catch (err: any) {
+      setScanMsg({ type: 'err', text: err?.response?.data?.message || 'Không thể cập nhật trạng thái kiểm kê.' });
+    }
   };
 
   const handleCompleteSession = async () => {
-    if (!activeSession) return;
+    if (!activeSession || completing) return;
     const ok = await confirm({
       title: 'Chốt hoàn tất đợt kiểm kê',
       message: `Xác nhận chốt hoàn tất đợt kiểm kê "${activeSession.name}"? Sau khi chốt sẽ không thể chỉnh sửa kết quả.`,
@@ -96,8 +126,16 @@ export const InventoryPage: React.FC = () => {
       tone: 'primary',
     });
     if (!ok) return;
-    await api.patch(`/inventory/sessions/${activeSession.id}/complete`);
-    loadSessions(activeSession.id);
+    setCompleting(true);
+    try {
+      await api.patch(`/inventory/sessions/${activeSession.id}/complete`);
+      setScanMsg({ type: 'ok', text: `Đã chốt hoàn tất đợt kiểm kê "${activeSession.name}".` });
+      loadSessions(activeSession.id, true);
+    } catch (err: any) {
+      setScanMsg({ type: 'err', text: err?.response?.data?.message || 'Không thể chốt đợt kiểm kê.' });
+    } finally {
+      setCompleting(false);
+    }
   };
 
   return (
@@ -107,7 +145,13 @@ export const InventoryPage: React.FC = () => {
         subtitle="Tạo đợt kiểm kê toàn công ty hoặc theo phòng ban, quét mã QR đối chiếu thực tế và ghi nhận sai lệch vị trí, người dùng, cấu hình."
         actions={
           can('inventory.manage') && (
-            <button onClick={() => setCreateOpen(true)} className="btn-primary">
+            <button
+              onClick={() => {
+                setCreateErr('');
+                setCreateOpen(true);
+              }}
+              className="btn-primary"
+            >
               <Plus className="w-4 h-4" /> Tạo đợt kiểm kê
             </button>
           )
@@ -117,7 +161,14 @@ export const InventoryPage: React.FC = () => {
       <div className="grid lg:grid-cols-12 gap-4">
         {/* Session List */}
         <div className="lg:col-span-4 space-y-2.5">
-          {sessions.map((s) => (
+          {loading && sessions.length === 0 ? (
+            <div className="panel p-8 text-center text-xs text-ink-muted">Đang tải danh sách đợt kiểm kê...</div>
+          ) : sessions.length === 0 ? (
+            <div className="panel p-8 text-center text-xs text-ink-muted">
+              Chưa có đợt kiểm kê nào. Bấm <strong>Tạo đợt kiểm kê</strong> để bắt đầu.
+            </div>
+          ) : (
+            sessions.map((s) => (
             <button
               key={s.id}
               onClick={() => loadSessions(s.id)}
@@ -139,7 +190,8 @@ export const InventoryPage: React.FC = () => {
                 <div className="bg-orange-50 text-orange-700 rounded py-1">Sai lệch: <strong>{s.stats?.discrepancy || 0}</strong></div>
               </div>
             </button>
-          ))}
+          ))
+          )}
         </div>
 
         {/* Active Session Detail */}
@@ -156,8 +208,8 @@ export const InventoryPage: React.FC = () => {
                     </p>
                   </div>
                   {activeSession.status !== 'COMPLETED' && can('inventory.manage') && (
-                    <button onClick={handleCompleteSession} className="btn-secondary text-xs">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Chốt hoàn tất đợt
+                    <button disabled={completing} onClick={handleCompleteSession} className="btn-secondary text-xs">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> {completing ? 'Đang chốt...' : 'Chốt hoàn tất đợt'}
                     </button>
                   )}
                 </div>
@@ -181,8 +233,8 @@ export const InventoryPage: React.FC = () => {
                     >
                       <Camera className="w-4 h-4" /> Quét QR
                     </button>
-                    <button type="submit" className="btn-primary">
-                      Xác nhận nhanh
+                    <button type="submit" disabled={scanning} className="btn-primary">
+                      {scanning ? 'Đang xử lý...' : 'Xác nhận nhanh'}
                     </button>
                   </form>
                 )}
@@ -197,7 +249,12 @@ export const InventoryPage: React.FC = () => {
               <div className="panel overflow-hidden">
                 {/* Mobile Card View */}
                 <div className="md:hidden divide-y divide-line">
-                  {(activeSession.items || []).map((it: any) => (
+                  {(activeSession.items || []).length === 0 ? (
+                    <div className="p-8 text-center text-xs text-ink-muted">
+                      Đợt kiểm kê này chưa có tài sản nào trong phạm vi đã chọn.
+                    </div>
+                  ) : (
+                    (activeSession.items || []).map((it: any) => (
                     <div key={it.id} className="p-3.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs font-bold text-brand">{it.asset?.assetCode}</span>
@@ -234,7 +291,8 @@ export const InventoryPage: React.FC = () => {
                         </select>
                       )}
                     </div>
-                  ))}
+                  ))
+                  )}
                 </div>
 
                 {/* Desktop Table */}
@@ -251,7 +309,14 @@ export const InventoryPage: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {(activeSession.items || []).map((it: any, idx: number) => (
+                      {(activeSession.items || []).length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="td-cell text-center text-ink-muted py-10">
+                            Đợt kiểm kê này chưa có tài sản nào trong phạm vi đã chọn.
+                          </td>
+                        </tr>
+                      ) : (
+                        (activeSession.items || []).map((it: any, idx: number) => (
                         <tr key={it.id} className="hover:bg-slate-50/70">
                           <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
                           <td className="td-cell font-mono text-xs font-semibold">{it.asset?.assetCode}</td>
@@ -291,7 +356,8 @@ export const InventoryPage: React.FC = () => {
                             )}
                           </td>
                         </tr>
-                      ))}
+                      ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -308,6 +374,11 @@ export const InventoryPage: React.FC = () => {
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Tạo đợt kiểm kê tài sản mới" maxWidth="max-w-lg">
         <form onSubmit={handleCreateSession} className="space-y-3.5">
+          {createErr && (
+            <div className="p-3 rounded-md bg-red-50 border border-red-200 text-red-700 text-xs">
+              {createErr}
+            </div>
+          )}
           <div>
             <label className="label-field">Tên đợt kiểm kê <span className="text-red-500">*</span></label>
             <input required value={newForm.name} onChange={(e) => setNewForm({ ...newForm, name: e.target.value })} className="input-field" placeholder="Nhập tên đợt kiểm kê" />
@@ -336,7 +407,9 @@ export const InventoryPage: React.FC = () => {
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-line">
             <button type="button" onClick={() => setCreateOpen(false)} className="btn-secondary">Hủy</button>
-            <button type="submit" className="btn-primary">Khởi tạo đợt kiểm kê</button>
+            <button type="submit" disabled={submitting} className="btn-primary">
+              {submitting ? 'Đang khởi tạo...' : 'Khởi tạo đợt kiểm kê'}
+            </button>
           </div>
         </form>
       </Modal>

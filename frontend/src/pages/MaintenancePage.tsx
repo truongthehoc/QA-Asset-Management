@@ -37,14 +37,24 @@ export const MaintenancePage: React.FC = () => {
   const [disposals, setDisposals] = useState<any[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const load = async () => {
-    const [mRes, dRes] = await Promise.all([
-      api.get('/maintenance'),
-      api.get('/maintenance/disposals'),
-    ]);
-    setTickets(mRes.data || []);
-    setDisposals(dRes.data || []);
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [mRes, dRes] = await Promise.all([
+        api.get('/maintenance'),
+        api.get('/maintenance/disposals'),
+      ]);
+      setTickets(mRes.data || []);
+      setDisposals(dRes.data || []);
+    } catch (err: any) {
+      setLoadError(err?.response?.data?.message || 'Không thể tải dữ liệu bảo trì & thanh lý. Vui lòng thử lại.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -91,6 +101,12 @@ export const MaintenancePage: React.FC = () => {
           )
         }
       />
+
+      {loadError && (
+        <div className="p-3 rounded-md border bg-red-50 border-red-200 text-red-700 text-xs">
+          {loadError}
+        </div>
+      )}
 
       <div className="flex gap-1 border-b border-line overflow-x-auto">
         <button
@@ -156,7 +172,9 @@ export const MaintenancePage: React.FC = () => {
           <div className="panel overflow-hidden">
             {/* Mobile Card List */}
             <div className="md:hidden divide-y divide-line">
-              {ticketsPg.totalItems === 0 ? (
+              {loading ? (
+                <div className="p-8 text-center text-xs text-ink-muted">Đang tải danh sách phiếu bảo trì...</div>
+              ) : ticketsPg.totalItems === 0 ? (
                 <div className="p-8 text-center text-xs text-ink-muted">Không có phiếu bảo trì nào phù hợp.</div>
               ) : (
                 ticketsPg.paginated.map((t) => {
@@ -203,7 +221,13 @@ export const MaintenancePage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {ticketsPg.totalItems === 0 ? (
+                  {loading ? (
+                    <tr>
+                      <td colSpan={8} className="td-cell text-center text-ink-muted py-10">
+                        Đang tải danh sách phiếu bảo trì...
+                      </td>
+                    </tr>
+                  ) : ticketsPg.totalItems === 0 ? (
                     <tr>
                       <td colSpan={8} className="td-cell text-center text-ink-muted py-10">
                         Không có phiếu bảo trì nào phù hợp.
@@ -289,7 +313,9 @@ export const MaintenancePage: React.FC = () => {
         <div className="panel overflow-hidden">
           {/* Mobile Card View */}
           <div className="md:hidden divide-y divide-line">
-            {disposalsPg.totalItems === 0 ? (
+            {loading ? (
+              <div className="p-8 text-center text-xs text-ink-muted">Đang tải hồ sơ thanh lý...</div>
+            ) : disposalsPg.totalItems === 0 ? (
               <div className="p-8 text-center text-xs text-ink-muted">Chưa có hồ sơ thanh lý.</div>
             ) : (
               disposalsPg.paginated.map((d) => {
@@ -336,7 +362,13 @@ export const MaintenancePage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {disposalsPg.totalItems === 0 ? (
+                {loading ? (
+                  <tr>
+                    <td colSpan={8} className="td-cell text-center text-ink-muted py-8">
+                      Đang tải hồ sơ thanh lý...
+                    </td>
+                  </tr>
+                ) : disposalsPg.totalItems === 0 ? (
                   <tr>
                     <td colSpan={8} className="td-cell text-center text-ink-muted py-8">
                       Chưa có hồ sơ thanh lý.

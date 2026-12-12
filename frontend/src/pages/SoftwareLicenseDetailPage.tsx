@@ -210,9 +210,14 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
     }
   };
 
+  const [modalSaving, setModalSaving] = useState(false);
+  const [modalErr, setModalErr] = useState('');
+
   const handleAllocate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!id) return;
+    setModalErr('');
+    setModalSaving(true);
     try {
       const res = await api.post(`/software/licenses/${id}/allocate`, {
         ...allocForm,
@@ -233,13 +238,17 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
       setTab('allocations');
       showNotice('success', 'Đã cấp phát bản quyền phần mềm.');
     } catch (err: any) {
-      showNotice('error', err.response?.data?.message || 'Không thể cấp phát bản quyền.');
+      setModalErr(err.response?.data?.message || 'Không thể cấp phát bản quyền.');
+    } finally {
+      setModalSaving(false);
     }
   };
 
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!id || !transferTarget) return;
+    setModalErr('');
+    setModalSaving(true);
     try {
       const res = await api.post(`/software/licenses/${id}/allocations/${transferTarget.id}/transfer`, transferForm);
       setLicense(res.data);
@@ -256,21 +265,27 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
       });
       showNotice('success', 'Đã luân chuyển bản quyền sang đối tượng mới.');
     } catch (err: any) {
-      showNotice('error', err.response?.data?.message || 'Không thể luân chuyển bản quyền.');
+      setModalErr(err.response?.data?.message || 'Không thể luân chuyển bản quyền.');
+    } finally {
+      setModalSaving(false);
     }
   };
 
   const handleRevoke = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!id || !revokeTarget) return;
+    setModalErr('');
+    setModalSaving(true);
     try {
       const res = await api.post(`/software/licenses/${id}/allocations/${revokeTarget.id}/revoke`, revokeForm);
       setLicense(res.data);
       setRevokeTarget(null);
       setRevokeForm({ revokedDate: todayIso, reason: '' });
-      showNotice('error', 'Đã thu hồi suất bản quyền về kho.');
+      showNotice('success', 'Đã thu hồi suất bản quyền về kho.');
     } catch (err: any) {
-      showNotice('error', err.response?.data?.message || 'Không thể thu hồi bản quyền.');
+      setModalErr(err.response?.data?.message || 'Không thể thu hồi bản quyền.');
+    } finally {
+      setModalSaving(false);
     }
   };
 
@@ -312,7 +327,7 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
     try {
       await api.delete(`/software/licenses/${id}/documents/${docId}`);
       await load();
-      showNotice('error', 'Đã xóa chứng từ.');
+      showNotice('success', 'Đã xóa chứng từ.');
     } catch (err: any) {
       showNotice('error', err.response?.data?.message || 'Không thể xóa chứng từ.');
     }
@@ -831,6 +846,8 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
                         type="button"
                         onClick={() => setDocFiles((prev) => prev.filter((_, idx) => idx !== i))}
                         className="text-ink-muted hover:text-red-600"
+                        title="Bỏ tệp này"
+                        aria-label="Bỏ tệp này"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -883,7 +900,11 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => downloadAuthorizedFile(`/software/licenses/documents/${doc.id}/download`, doc.originalName)}
+                            onClick={() =>
+                              downloadAuthorizedFile(`/software/licenses/documents/${doc.id}/download`, doc.originalName).catch(
+                                (err: any) => showNotice('error', err?.message || 'Không thể tải tệp chứng từ.'),
+                              )
+                            }
                             className="btn-secondary px-2 py-1 text-xs"
                           >
                             <Download className="w-3.5 h-3.5" /> Tải về
@@ -893,6 +914,8 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
                               type="button"
                               onClick={() => handleDeleteDoc(doc.id)}
                               className="btn-danger px-2 py-1 text-xs"
+                              title="Xóa chứng từ"
+                              aria-label="Xóa chứng từ"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -982,8 +1005,21 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
       )}
 
       {/* MODAL: CẤP PHÁT BẢN QUYỀN */}
-      <Modal open={allocOpen} onClose={() => setAllocOpen(false)} title="Cấp phát bản quyền phần mềm" maxWidth="max-w-lg">
+      <Modal
+        open={allocOpen}
+        onClose={() => {
+          setAllocOpen(false);
+          setModalErr('');
+        }}
+        title="Cấp phát bản quyền phần mềm"
+        maxWidth="max-w-lg"
+      >
         <form onSubmit={handleAllocate} className="space-y-3.5">
+          {modalErr && (
+            <div className="p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-700">
+              {modalErr}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="label-field">Nhân viên sử dụng</label>
@@ -1071,7 +1107,9 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-line">
             <button type="button" onClick={() => setAllocOpen(false)} className="btn-secondary">Hủy</button>
-            <button type="submit" className="btn-primary">Xác nhận cấp phát</button>
+            <button type="submit" disabled={modalSaving} className="btn-primary">
+              {modalSaving ? 'Đang xử lý...' : 'Xác nhận cấp phát'}
+            </button>
           </div>
         </form>
       </Modal>
@@ -1079,11 +1117,19 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
       {/* MODAL: LUÂN CHUYỂN BẢN QUYỀN */}
       <Modal
         open={Boolean(transferTarget)}
-        onClose={() => setTransferTarget(null)}
+        onClose={() => {
+          setTransferTarget(null);
+          setModalErr('');
+        }}
         title="Luân chuyển bản quyền phần mềm"
         maxWidth="max-w-lg"
       >
         <form onSubmit={handleTransfer} className="space-y-3.5">
+          {modalErr && (
+            <div className="p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-700">
+              {modalErr}
+            </div>
+          )}
           {transferTarget && (
             <div className="p-2.5 rounded bg-amber-50 border border-amber-200 text-xs text-amber-900">
               Đang sử dụng bởi: <strong>{transferTarget.employeeName || transferTarget.departmentName || transferTarget.assetCode || '—'}</strong> ({transferTarget.seatCount} suất)
@@ -1160,7 +1206,9 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-line">
             <button type="button" onClick={() => setTransferTarget(null)} className="btn-secondary">Hủy</button>
-            <button type="submit" className="btn-primary">Xác nhận luân chuyển</button>
+            <button type="submit" disabled={modalSaving} className="btn-primary">
+              {modalSaving ? 'Đang xử lý...' : 'Xác nhận luân chuyển'}
+            </button>
           </div>
         </form>
       </Modal>
@@ -1168,11 +1216,19 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
       {/* MODAL: THU HỒI BẢN QUYỀN */}
       <Modal
         open={Boolean(revokeTarget)}
-        onClose={() => setRevokeTarget(null)}
+        onClose={() => {
+          setRevokeTarget(null);
+          setModalErr('');
+        }}
         title="Thu hồi suất bản quyền về kho"
         maxWidth="max-w-md"
       >
         <form onSubmit={handleRevoke} className="space-y-3.5">
+          {modalErr && (
+            <div className="p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-700">
+              {modalErr}
+            </div>
+          )}
           {revokeTarget && (
             <div className="p-2.5 rounded bg-rose-50 border border-rose-200 text-xs text-rose-900">
               Thu hồi <strong>{revokeTarget.seatCount} suất</strong> từ{' '}
@@ -1196,7 +1252,9 @@ export const SoftwareLicenseDetailPage: React.FC = () => {
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-line">
             <button type="button" onClick={() => setRevokeTarget(null)} className="btn-secondary">Hủy</button>
-            <button type="submit" className="btn-danger">Xác nhận thu hồi</button>
+            <button type="submit" disabled={modalSaving} className="btn-danger">
+              {modalSaving ? 'Đang thu hồi...' : 'Xác nhận thu hồi'}
+            </button>
           </div>
         </form>
       </Modal>

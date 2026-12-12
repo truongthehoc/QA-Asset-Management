@@ -96,6 +96,8 @@ export const DisposalCreatePage: React.FC = () => {
           const found = list.find((a: any) => a.id === preselectedAssetId);
           if (found) setAssetQuery(`${found.assetCode} — ${found.name}`);
         }
+      } catch (err: any) {
+        setError(err?.response?.data?.message || 'Không thể tải danh sách tài sản. Vui lòng tải lại trang.');
       } finally {
         setLoadingData(false);
       }

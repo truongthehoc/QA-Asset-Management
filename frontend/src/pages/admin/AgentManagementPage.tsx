@@ -15,6 +15,12 @@ export const AgentManagementPage: React.FC = () => {
   const [newRawToken, setNewRawToken] = useState('');
   const [verOpen, setVerOpen] = useState(false);
   const [verForm, setVerForm] = useState({ version: '', releaseNotes: '', downloadUrl: '', isLatest: true, isMandatory: false });
+  const [loading, setLoading] = useState(true);
+  const [savingToken, setSavingToken] = useState(false);
+  const [savingVersion, setSavingVersion] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [verErr, setVerErr] = useState('');
   const [msg, setMsg] = useState('');
   const [errMsg, setErrMsg] = useState('');
 
@@ -45,35 +51,42 @@ export const AgentManagementPage: React.FC = () => {
   };
 
   const load = async (preserveToken?: { id: string; rawToken: string }) => {
-    const [tRes, vRes, otaRes] = await Promise.all([
-      api.get('/agents/tokens'),
-      api.get('/agents/versions'),
-      api.get('/agents/ota-info').catch(() => ({ data: null })),
-    ]);
-    const tokenList: any[] = (tRes.data || []).map(normalizeToken);
-    setTokens(tokenList);
-    setVersions(vRes.data || []);
-    setOtaInfo(otaRes.data);
+    setLoading(true);
+    try {
+      const [tRes, vRes, otaRes] = await Promise.all([
+        api.get('/agents/tokens'),
+        api.get('/agents/versions'),
+        api.get('/agents/ota-info').catch(() => ({ data: null })),
+      ]);
+      const tokenList: any[] = (tRes.data || []).map(normalizeToken);
+      setTokens(tokenList);
+      setVersions(vRes.data || []);
+      setOtaInfo(otaRes.data);
 
-    if (preserveToken?.rawToken) {
-      setSelectedTokenId(preserveToken.id);
-      setInstallerForm((prev) => ({ ...prev, enrollmentToken: preserveToken.rawToken }));
-      return;
-    }
-
-    // Auto-select first active usable token if none selected or previously selected was revoked
-    const activeUsable = tokenList.filter((t) => t.isUsable && t.tokenValue);
-    setInstallerForm((prev) => {
-      const stillValid = activeUsable.some((t) => t.tokenValue === prev.enrollmentToken);
-      if (stillValid && prev.enrollmentToken) return prev;
-      const first = activeUsable[0];
-      if (first) {
-        setSelectedTokenId(first.id);
-        return { ...prev, enrollmentToken: first.tokenValue };
+      if (preserveToken?.rawToken) {
+        setSelectedTokenId(preserveToken.id);
+        setInstallerForm((prev) => ({ ...prev, enrollmentToken: preserveToken.rawToken }));
+        return;
       }
-      setSelectedTokenId('');
-      return { ...prev, enrollmentToken: '' };
-    });
+
+      // Auto-select first active usable token if none selected or previously selected was revoked
+      const activeUsable = tokenList.filter((t) => t.isUsable && t.tokenValue);
+      setInstallerForm((prev) => {
+        const stillValid = activeUsable.some((t) => t.tokenValue === prev.enrollmentToken);
+        if (stillValid && prev.enrollmentToken) return prev;
+        const first = activeUsable[0];
+        if (first) {
+          setSelectedTokenId(first.id);
+          return { ...prev, enrollmentToken: first.tokenValue };
+        }
+        setSelectedTokenId('');
+        return { ...prev, enrollmentToken: '' };
+      });
+    } catch (err: any) {
+      setErrMsg(err?.response?.data?.message || 'Không thể tải dữ liệu phiên bản Agent & Enrollment Token.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -82,13 +95,13 @@ export const AgentManagementPage: React.FC = () => {
 
   useEffect(() => {
     if (!msg) return;
-    const t = window.setTimeout(() => setMsg(''), 3000);
+    const t = window.setTimeout(() => setMsg(''), 6000);
     return () => window.clearTimeout(t);
   }, [msg]);
 
   useEffect(() => {
     if (!errMsg) return;
-    const t = window.setTimeout(() => setErrMsg(''), 3000);
+    const t = window.setTimeout(() => setErrMsg(''), 5000);
     return () => window.clearTimeout(t);
   }, [errMsg]);
 
@@ -107,20 +120,50 @@ export const AgentManagementPage: React.FC = () => {
     setMsg(`Đã nạp mã Token từ đợt "${t.name}" lên khung tải bộ cài.`);
   };
 
+  const handleCopyToken = async (value: string) => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(value);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      setCopiedToken(true);
+      window.setTimeout(() => setCopiedToken(false), 2500);
+    } catch {
+      setErrMsg('Không thể tự động sao chép. Vui lòng bôi đen và sao chép mã thủ công.');
+    }
+  };
+
   const handleCreateToken = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg('');
     setErrMsg('');
-    const res = await api.post('/agents/tokens', {
-      name: tokenForm.name.trim(),
-      maxUses: tokenForm.maxUses ? Number(tokenForm.maxUses) : undefined,
-      expiresDays: Number(tokenForm.expiresDays) || 30,
-    });
-    setNewRawToken(res.data.rawToken);
-    setTokenForm({ name: '', maxUses: '100', expiresDays: '30' });
-    await load({ id: res.data.id || '', rawToken: res.data.rawToken });
-    window.dispatchEvent(new CustomEvent('itam:agent-updated'));
-    window.dispatchEvent(new CustomEvent('itam:refresh-badges'));
+    setSavingToken(true);
+    try {
+      const res = await api.post('/agents/tokens', {
+        name: tokenForm.name.trim(),
+        maxUses: tokenForm.maxUses ? Number(tokenForm.maxUses) : undefined,
+        expiresDays: Number(tokenForm.expiresDays) || 30,
+      });
+      setNewRawToken(res.data.rawToken);
+      setCopiedToken(false);
+      setTokenForm({ name: '', maxUses: '100', expiresDays: '30' });
+      await load({ id: res.data.id || '', rawToken: res.data.rawToken });
+      window.dispatchEvent(new CustomEvent('itam:agent-updated'));
+      window.dispatchEvent(new CustomEvent('itam:refresh-badges'));
+    } catch (err: any) {
+      setErrMsg(err?.response?.data?.message || 'Không thể tạo Enrollment Token.');
+    } finally {
+      setSavingToken(false);
+    }
   };
 
   const handleDownloadInstaller = async (e: React.FormEvent) => {
@@ -146,7 +189,7 @@ export const AgentManagementPage: React.FC = () => {
     } catch (err: any) {
       const { message } = await parseApiError(err, 'Không thể tạo file cài đặt Agent.');
       setErrMsg(message);
-      await load();
+      await load().catch(() => {});
       window.dispatchEvent(new CustomEvent('itam:agent-updated'));
       window.dispatchEvent(new CustomEvent('itam:refresh-badges'));
     } finally {
@@ -162,12 +205,19 @@ export const AgentManagementPage: React.FC = () => {
       tone: 'danger',
     });
     if (!ok) return;
-    await api.patch(`/agents/tokens/${id}/revoke`);
-    setMsg('');
-    setErrMsg('Đã thu hồi Enrollment Token.');
-    await load();
-    window.dispatchEvent(new CustomEvent('itam:agent-updated'));
-    window.dispatchEvent(new CustomEvent('itam:refresh-badges'));
+    setRevokingId(id);
+    try {
+      await api.patch(`/agents/tokens/${id}/revoke`);
+      setErrMsg('');
+      setMsg('Đã thu hồi Enrollment Token.');
+      await load();
+      window.dispatchEvent(new CustomEvent('itam:agent-updated'));
+      window.dispatchEvent(new CustomEvent('itam:refresh-badges'));
+    } catch (err: any) {
+      setErrMsg(err?.response?.data?.message || 'Không thể thu hồi Enrollment Token.');
+    } finally {
+      setRevokingId(null);
+    }
   };
 
   const handlePushOtaAll = async () => {
@@ -189,12 +239,20 @@ export const AgentManagementPage: React.FC = () => {
 
   const handleCreateVersion = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.post('/agents/versions', verForm);
-    setVerOpen(false);
-    setVerForm({ version: '', releaseNotes: '', downloadUrl: '', isLatest: true, isMandatory: false });
-    setMsg('Đã phát hành thông tin phiên bản Windows Agent mới.');
-    await load();
-    window.dispatchEvent(new CustomEvent('itam:agent-updated'));
+    setVerErr('');
+    setSavingVersion(true);
+    try {
+      await api.post('/agents/versions', verForm);
+      setVerOpen(false);
+      setVerForm({ version: '', releaseNotes: '', downloadUrl: '', isLatest: true, isMandatory: false });
+      setMsg('Đã phát hành thông tin phiên bản Windows Agent mới.');
+      await load();
+      window.dispatchEvent(new CustomEvent('itam:agent-updated'));
+    } catch (err: any) {
+      setVerErr(err?.response?.data?.message || 'Không thể lưu phiên bản Agent mới.');
+    } finally {
+      setSavingVersion(false);
+    }
   };
 
   return (
@@ -203,7 +261,13 @@ export const AgentManagementPage: React.FC = () => {
         title="Quản lý Phiên bản Agent & Enrollment Token"
         subtitle="Cấp phát Enrollment Token có thời hạn/giới hạn lượt cho triển khai GPO và quản lý vòng đời phiên bản bộ cài MSI Windows Agent."
         actions={
-          <button onClick={() => setVerOpen(true)} className="btn-primary">
+          <button
+            onClick={() => {
+              setVerErr('');
+              setVerOpen(true);
+            }}
+            className="btn-primary"
+          >
             <Plus className="w-4 h-4" /> Phát hành phiên bản Agent
           </button>
         }
@@ -328,7 +392,9 @@ export const AgentManagementPage: React.FC = () => {
             <input type="number" value={tokenForm.expiresDays} onChange={(e) => setTokenForm({ ...tokenForm, expiresDays: e.target.value })} className="input-field" />
           </div>
           <div className="sm:col-span-2">
-            <button type="submit" className="btn-primary w-full">Tạo Token</button>
+            <button type="submit" disabled={savingToken} className="btn-primary w-full">
+              {savingToken ? 'Đang tạo...' : 'Tạo Token'}
+            </button>
           </div>
         </form>
 
@@ -337,8 +403,8 @@ export const AgentManagementPage: React.FC = () => {
             <div className="font-semibold text-amber-900">Sao chép Enrollment Token ngay (chỉ hiển thị duy nhất 1 lần):</div>
             <div className="flex items-center gap-2 flex-wrap">
               <code className="font-mono text-sm bg-white px-3 py-1.5 rounded border border-amber-200 select-all">{newRawToken}</code>
-              <button type="button" onClick={() => navigator.clipboard.writeText(newRawToken)} className="btn-secondary px-2.5 py-1.5 text-xs">
-                <Copy className="w-3.5 h-3.5" /> Sao chép
+              <button type="button" onClick={() => handleCopyToken(newRawToken)} className="btn-secondary px-2.5 py-1.5 text-xs">
+                <Copy className="w-3.5 h-3.5" /> {copiedToken ? 'Đã sao chép!' : 'Sao chép'}
               </button>
             </div>
           </div>
@@ -358,7 +424,20 @@ export const AgentManagementPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {tokens.map((t, idx) => {
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="td-cell text-center text-ink-muted py-8">
+                    Đang tải danh sách Enrollment Token...
+                  </td>
+                </tr>
+              ) : tokens.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="td-cell text-center text-ink-muted py-8">
+                    Chưa có Enrollment Token nào được tạo.
+                  </td>
+                </tr>
+              ) : (
+                tokens.map((t, idx) => {
                 const isSelected = selectedTokenId === t.id && t.isUsable;
                 const statusLabel = t.isRevoked
                   ? 'Đã thu hồi'
@@ -398,14 +477,19 @@ export const AgentManagementPage: React.FC = () => {
                     </td>
                     <td className="td-cell text-right" onClick={(e) => e.stopPropagation()}>
                       {!t.isRevoked && (
-                        <button onClick={() => handleRevokeToken(t.id)} className="btn-secondary text-red-600 px-2.5 py-1 text-xs">
-                          Thu hồi
+                        <button
+                          disabled={revokingId === t.id}
+                          onClick={() => handleRevokeToken(t.id)}
+                          className="btn-secondary text-red-600 px-2.5 py-1 text-xs"
+                        >
+                          {revokingId === t.id ? 'Đang thu hồi...' : 'Thu hồi'}
                         </button>
                       )}
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>
@@ -434,7 +518,20 @@ export const AgentManagementPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {versions.map((v, idx) => {
+              {loading ? (
+                <tr>
+                  <td colSpan={7} className="td-cell text-center text-ink-muted py-8">
+                    Đang tải danh sách phiên bản Agent...
+                  </td>
+                </tr>
+              ) : versions.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="td-cell text-center text-ink-muted py-8">
+                    Chưa có phiên bản Windows Agent nào được ghi nhận.
+                  </td>
+                </tr>
+              ) : (
+                versions.map((v, idx) => {
                 const isPs = String(v.version || '').toLowerCase().includes('-ps');
                 return (
                   <tr key={v.id}>
@@ -471,7 +568,8 @@ export const AgentManagementPage: React.FC = () => {
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>
@@ -479,6 +577,11 @@ export const AgentManagementPage: React.FC = () => {
 
       <Modal open={verOpen} onClose={() => setVerOpen(false)} title="Phát hành phiên bản Windows Agent mới" maxWidth="max-w-lg">
         <form onSubmit={handleCreateVersion} className="space-y-3.5">
+          {verErr && (
+            <div className="p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-700">
+              {verErr}
+            </div>
+          )}
           <div>
             <label className="label-field">Số phiên bản <span className="text-red-500">*</span></label>
             <input required value={verForm.version} onChange={(e) => setVerForm({ ...verForm, version: e.target.value })} className="input-field font-mono" placeholder="Nhập số phiên bản" />
@@ -503,7 +606,9 @@ export const AgentManagementPage: React.FC = () => {
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-line">
             <button type="button" onClick={() => setVerOpen(false)} className="btn-secondary">Hủy</button>
-            <button type="submit" className="btn-primary">Lưu phiên bản</button>
+            <button type="submit" disabled={savingVersion} className="btn-primary">
+              {savingVersion ? 'Đang lưu...' : 'Lưu phiên bản'}
+            </button>
           </div>
         </form>
       </Modal>

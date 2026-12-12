@@ -289,18 +289,27 @@ export const BackupRestorePage: React.FC = () => {
 
       {notice && (
         <div
-          className={`p-3 rounded-md border text-sm flex items-start gap-2 ${
+          className={`p-3 rounded-md border text-sm flex items-start justify-between gap-2 ${
             notice.type === 'ok'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : 'bg-red-50 border-red-200 text-red-700'
           }`}
         >
-          {notice.type === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          )}
-          <span>{notice.text}</span>
+          <div className="flex items-start gap-2">
+            {notice.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            )}
+            <span>{notice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-xs font-medium opacity-75 hover:opacity-100 shrink-0 underline"
+          >
+            Đóng
+          </button>
         </div>
       )}
 
@@ -582,7 +591,13 @@ export const BackupRestorePage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() =>
-                                downloadAuthorizedFile(`/backups/${encodeURIComponent(b.filename)}/download`, b.filename)
+                                downloadAuthorizedFile(`/backups/${encodeURIComponent(b.filename)}/download`, b.filename).catch(
+                                  (err: any) =>
+                                    setNotice({
+                                      type: 'err',
+                                      text: err?.message || 'Không thể tải tệp sao lưu về máy.',
+                                    }),
+                                )
                               }
                               className="btn-secondary px-2.5 py-1 text-xs"
                               title="Tải tệp sao lưu về máy"

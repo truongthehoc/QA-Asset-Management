@@ -12,6 +12,7 @@ export const AssetTypesPage: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [formErr, setFormErr] = useState('');
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -27,14 +28,21 @@ export const AssetTypesPage: React.FC = () => {
   });
 
   const load = async () => {
-    const [tRes, mRes] = await Promise.allSettled([api.get('/admin/asset-types'), api.get('/admin/meta')]);
-    if (tRes.status === 'fulfilled') {
-      setTypes(Array.isArray(tRes.value.data) ? tRes.value.data : []);
-    } else if (mRes.status === 'fulfilled') {
-      setTypes(mRes.value.data?.assetTypes || []);
-    }
-    if (mRes.status === 'fulfilled') {
-      setCategories(mRes.value.data?.categories || []);
+    setLoading(true);
+    try {
+      const [tRes, mRes] = await Promise.allSettled([api.get('/admin/asset-types'), api.get('/admin/meta')]);
+      if (tRes.status === 'fulfilled') {
+        setTypes(Array.isArray(tRes.value.data) ? tRes.value.data : []);
+      } else if (mRes.status === 'fulfilled') {
+        setTypes(mRes.value.data?.assetTypes || []);
+      } else {
+        setNotice({ type: 'err', text: 'Không thể tải danh mục loại tài sản.' });
+      }
+      if (mRes.status === 'fulfilled') {
+        setCategories(mRes.value.data?.categories || []);
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -114,7 +122,7 @@ export const AssetTypesPage: React.FC = () => {
     try {
       await api.patch(`/admin/asset-types/${t.id}/active`, { isActive: nextActive });
       setNotice({
-        type: nextActive ? 'ok' : 'err',
+        type: 'ok',
         text: `Đã chuyển loại tài sản "${t.name}" sang trạng thái ${nextActive ? 'Kích hoạt' : 'Ngưng sử dụng'}.`,
       });
       load();
@@ -170,8 +178,10 @@ export const AssetTypesPage: React.FC = () => {
       <div className="panel overflow-hidden">
         {/* Mobile Card View */}
         <div className="md:hidden divide-y divide-line">
-          {filtered.length === 0 ? (
-            <div className="p-8 text-center text-xs text-ink-muted">Chưa có dữ liệu loại tài sản.</div>
+          {loading ? (
+            <div className="p-8 text-center text-xs text-ink-muted">Đang tải danh mục loại tài sản...</div>
+          ) : filtered.length === 0 ? (
+            <div className="p-8 text-center text-xs text-ink-muted">Không tìm thấy loại tài sản nào phù hợp.</div>
           ) : (
             filtered.map((t) => (
               <div key={t.id} className={`p-3.5 space-y-2 ${!t.isActive ? 'opacity-65' : ''}`}>
@@ -229,10 +239,16 @@ export const AssetTypesPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {loading ? (
                 <tr>
                   <td colSpan={can('admin.catalogs') ? 8 : 7} className="td-cell text-center text-ink-muted py-8">
-                    Chưa có dữ liệu loại tài sản.
+                    Đang tải danh mục loại tài sản...
+                  </td>
+                </tr>
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={can('admin.catalogs') ? 8 : 7} className="td-cell text-center text-ink-muted py-8">
+                    Không tìm thấy loại tài sản nào phù hợp.
                   </td>
                 </tr>
               ) : (
@@ -263,6 +279,8 @@ export const AssetTypesPage: React.FC = () => {
                           type="button"
                           role="switch"
                           aria-checked={t.isActive}
+                          aria-label={t.isActive ? `Ngưng loại tài sản ${t.name}` : `Kích hoạt loại tài sản ${t.name}`}
+                          title={t.isActive ? 'Đang kích hoạt — nhấn để ngưng' : 'Đang ngưng — nhấn để kích hoạt'}
                           disabled={!can('admin.catalogs') || togglingId === t.id}
                           onClick={() => handleToggleActive(t)}
                           className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-brand/30 disabled:opacity-50 ${
@@ -358,6 +376,8 @@ export const AssetTypesPage: React.FC = () => {
                 type="button"
                 role="switch"
                 aria-checked={form.isActive}
+                aria-label="Chuyển đổi trạng thái sử dụng"
+                title={form.isActive ? 'Nhấn để ngưng sử dụng' : 'Nhấn để kích hoạt'}
                 onClick={() => setForm({ ...form, isActive: !form.isActive })}
                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
                   form.isActive ? 'bg-emerald-500' : 'bg-slate-300'

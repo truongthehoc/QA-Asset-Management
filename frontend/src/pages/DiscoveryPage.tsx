@@ -32,6 +32,8 @@ export const DiscoveryPage: React.FC = () => {
   const [meta, setMeta] = useState<any>({ departments: [], assetTypes: [], locations: [], suppliers: [] });
   const [loading, setLoading] = useState(true);
   const [scanningId, setScanningId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [savingNetwork, setSavingNetwork] = useState(false);
   const [bulkIgnoring, setBulkIgnoring] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -57,6 +59,13 @@ export const DiscoveryPage: React.FC = () => {
       setNetworks(netRes.data);
       setScans(scanRes.data);
       setMeta(metaRes.data);
+    } catch (err: any) {
+      if (!silent) {
+        setFeedback({
+          type: 'err',
+          text: err?.response?.data?.message || 'Không thể tải dữ liệu khám phá thiết bị. Vui lòng thử lại.',
+        });
+      }
     } finally {
       if (!silent) setLoading(false);
     }
@@ -85,10 +94,18 @@ export const DiscoveryPage: React.FC = () => {
       tone: 'warning',
     });
     if (reason === null) return;
-    await api.patch(`/discovery/devices/${dev.id}/ignore`, { reason });
-    setSelectedIds((prev) => prev.filter((id) => id !== dev.id));
-    window.dispatchEvent(new Event('itam:refresh-badges'));
-    loadAll();
+    setBusyId(dev.id);
+    try {
+      await api.patch(`/discovery/devices/${dev.id}/ignore`, { reason });
+      setSelectedIds((prev) => prev.filter((id) => id !== dev.id));
+      setFeedback({ type: 'ok', text: `Đã bỏ qua thiết bị "${dev.hostname || dev.ipAddress || ''}".` });
+      window.dispatchEvent(new Event('itam:refresh-badges'));
+      loadAll(true);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Không thể bỏ qua thiết bị.' });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleBulkIgnore = async (ignoreAll: boolean) => {
@@ -131,8 +148,17 @@ export const DiscoveryPage: React.FC = () => {
   };
 
   const handleRestore = async (dev: any) => {
-    await api.patch(`/discovery/devices/${dev.id}/restore`);
-    loadAll();
+    setBusyId(dev.id);
+    try {
+      await api.patch(`/discovery/devices/${dev.id}/restore`);
+      setFeedback({ type: 'ok', text: `Đã khôi phục thiết bị "${dev.hostname || dev.ipAddress || ''}" về danh sách chờ duyệt.` });
+      window.dispatchEvent(new Event('itam:refresh-badges'));
+      loadAll(true);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Không thể khôi phục thiết bị.' });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleRunScan = async (networkId: string) => {
@@ -174,6 +200,7 @@ export const DiscoveryPage: React.FC = () => {
   const handleSaveNetwork = async (e: React.FormEvent) => {
     e.preventDefault();
     setNetFormErr('');
+    setSavingNetwork(true);
     try {
       if (editingNetwork) {
         await api.patch(`/discovery/networks/${editingNetwork.id}`, netForm);
@@ -185,9 +212,11 @@ export const DiscoveryPage: React.FC = () => {
       setNetModalOpen(false);
       setEditingNetwork(null);
       setNetForm({ name: '', cidr: '', vlan: '', description: '' });
-      loadAll();
+      loadAll(true);
     } catch (err: any) {
       setNetFormErr(err.response?.data?.message || 'Không thể lưu dải mạng.');
+    } finally {
+      setSavingNetwork(false);
     }
   };
 
@@ -201,8 +230,8 @@ export const DiscoveryPage: React.FC = () => {
     if (!ok) return;
     try {
       await api.delete(`/discovery/networks/${net.id}`);
-      setFeedback({ type: 'err', text: `Đã xóa dải mạng "${net.name}" (${net.cidr}).` });
-      loadAll();
+      setFeedback({ type: 'ok', text: `Đã xóa dải mạng "${net.name}" (${net.cidr}).` });
+      loadAll(true);
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.response?.data?.message || 'Không thể xóa dải mạng.' });
     }
@@ -219,13 +248,28 @@ export const DiscoveryPage: React.FC = () => {
       required: true,
     });
     if (!reason) return;
-    await api.patch(`/agents/${agent.id}/revoke`, { reason });
-    loadAll();
+    setBusyId(agent.id);
+    try {
+      await api.patch(`/agents/${agent.id}/revoke`, { reason });
+      setFeedback({ type: 'ok', text: `Đã thu hồi Agent ${agent.agentUid}.` });
+      loadAll(true);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Không thể thu hồi Agent.' });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleSyncCommand = async (agent: any) => {
-    await api.post(`/agents/${agent.id}/commands`, { commandType: 'SYNC_INVENTORY' });
-    setFeedback({ type: 'ok', text: `Đã xếp hàng lệnh SYNC_INVENTORY cho Agent ${agent.agentUid} (chỉ lệnh trong danh sách cho phép).` });
+    setBusyId(`sync-${agent.id}`);
+    try {
+      await api.post(`/agents/${agent.id}/commands`, { commandType: 'SYNC_INVENTORY' });
+      setFeedback({ type: 'ok', text: `Đã gửi lệnh đồng bộ cấu hình cho Agent ${agent.agentUid}.` });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Không thể gửi lệnh đồng bộ.' });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const pendingDevices = devices.filter((d) => ['PENDING', 'VERIFY_CONFLICT'].includes(d.approvalStatus));
@@ -380,7 +424,13 @@ export const DiscoveryPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {list.length === 0 ? (
+                  {loading ? (
+                    <tr>
+                      <td colSpan={showSelectCol ? 9 : 8} className="td-cell text-center text-ink-muted py-10">
+                        Đang tải danh sách thiết bị phát hiện...
+                      </td>
+                    </tr>
+                  ) : list.length === 0 ? (
                     <tr>
                       <td colSpan={showSelectCol ? 9 : 8} className="td-cell text-center text-ink-muted py-10">
                         Không có thiết bị nào trong danh sách này.
@@ -455,9 +505,14 @@ export const DiscoveryPage: React.FC = () => {
                         {dev.approvalStatus === 'PENDING' && <Badge label="Chờ duyệt" cls="bg-amber-50 text-amber-800 border-amber-200" />}
                         {dev.approvalStatus === 'VERIFY_CONFLICT' && <Badge label="Cần xác minh trùng" cls="bg-red-50 text-red-700 border-red-200" />}
                         {dev.approvalStatus === 'APPROVED' && (
-                          <Link to={`/assets/${dev.asset?.id}`} className="font-mono text-xs font-semibold text-emerald-700 hover:underline">
-                            Đã duyệt: {dev.asset?.assetCode}
-                          </Link>
+                          <div>
+                            <Link to={`/assets/${dev.asset?.id}`} className="text-xs font-semibold text-emerald-700 hover:underline block">
+                              Đã duyệt: {dev.asset?.name || dev.asset?.assetCode}
+                            </Link>
+                            {dev.asset?.name && dev.asset?.assetCode && (
+                              <div className="font-mono text-[11px] text-ink-muted">{dev.asset.assetCode}</div>
+                            )}
+                          </div>
                         )}
                         {dev.approvalStatus === 'IGNORED' && (
                           <div>
@@ -481,13 +536,21 @@ export const DiscoveryPage: React.FC = () => {
                               >
                                 <Link2 className="w-3.5 h-3.5" /> Gắn TS có sẵn
                               </Link>
-                              <button onClick={() => handleIgnore(dev)} className="btn-secondary px-2.5 py-1.5 text-xs">
+                              <button
+                                disabled={busyId === dev.id}
+                                onClick={() => handleIgnore(dev)}
+                                className="btn-secondary px-2.5 py-1.5 text-xs"
+                              >
                                 <XCircle className="w-3.5 h-3.5" /> Bỏ qua
                               </button>
                             </>
                           )}
                           {dev.approvalStatus === 'IGNORED' && can('discovery.approve') && (
-                            <button onClick={() => handleRestore(dev)} className="btn-secondary px-2.5 py-1.5 text-xs">
+                            <button
+                              disabled={busyId === dev.id}
+                              onClick={() => handleRestore(dev)}
+                              className="btn-secondary px-2.5 py-1.5 text-xs"
+                            >
                               <RotateCcw className="w-3.5 h-3.5" /> Khôi phục
                             </button>
                           )}
@@ -522,45 +585,73 @@ export const DiscoveryPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {agents.map((ag, idx) => (
-                  <tr key={ag.id} className="hover:bg-slate-50/70">
-                    <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
-                    <td className="td-cell">
-                      <div className="font-mono text-xs font-semibold text-ink-primary">{ag.agentUid}</div>
-                      <div className="text-xs text-ink-secondary">{ag.hostname}</div>
-                    </td>
-                    <td className="td-cell">
-                      {ag.asset ? (
-                        <Link to={`/assets/${ag.asset.id}`} className="font-mono text-xs font-semibold text-brand hover:underline">
-                          {ag.asset.assetCode}
-                        </Link>
-                      ) : (
-                        <Badge label="Chưa duyệt tài sản" cls="bg-amber-50 text-amber-800 border-amber-200" />
-                      )}
-                    </td>
-                    <td className="td-cell">
-                      <AgentStatusBadge status={ag.computedStatus || ag.status} />
-                    </td>
-                    <td className="td-cell font-mono text-xs">v{ag.agentVersion}</td>
-                    <td className="td-cell text-xs">
-                      <div className="font-mono">{ag.lastIpAddress || '—'}</div>
-                      <div className="text-ink-muted">{ag.osSummary || '—'}</div>
-                    </td>
-                    <td className="td-cell text-xs text-ink-secondary">{formatRelativeTime(ag.lastHeartbeatAt)}</td>
-                    <td className="td-cell text-right">
-                      {ag.status !== 'REVOKED' && can('admin.settings') && (
-                        <div className="inline-flex items-center gap-1.5">
-                          <button onClick={() => handleSyncCommand(ag)} className="btn-secondary px-2 py-1 text-xs" title="Gửi lệnh đồng bộ inventory">
-                            <Terminal className="w-3.5 h-3.5" /> Sync
-                          </button>
-                          <button onClick={() => handleRevokeAgent(ag)} className="btn-secondary text-red-600 hover:bg-red-50 px-2 py-1 text-xs">
-                            Thu hồi
-                          </button>
-                        </div>
-                      )}
+                {loading ? (
+                  <tr>
+                    <td colSpan={8} className="td-cell text-center text-ink-muted py-10">
+                      Đang tải danh sách Windows Agent...
                     </td>
                   </tr>
-                ))}
+                ) : agents.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="td-cell text-center text-ink-muted py-10">
+                      Chưa có Windows Agent nào đăng ký kết nối.
+                    </td>
+                  </tr>
+                ) : (
+                  agents.map((ag, idx) => (
+                    <tr key={ag.id} className="hover:bg-slate-50/70">
+                      <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
+                      <td className="td-cell">
+                        <div className="font-mono text-xs font-semibold text-ink-primary">{ag.agentUid}</div>
+                        <div className="text-xs text-ink-secondary">{ag.hostname}</div>
+                      </td>
+                      <td className="td-cell">
+                        {ag.asset ? (
+                          <div>
+                            <Link to={`/assets/${ag.asset.id}`} className="text-xs font-semibold text-brand hover:underline block">
+                              {ag.asset.name || ag.asset.assetCode}
+                            </Link>
+                            {ag.asset.name && (
+                              <div className="font-mono text-[11px] text-ink-muted">{ag.asset.assetCode}</div>
+                            )}
+                          </div>
+                        ) : (
+                          <Badge label="Chưa duyệt tài sản" cls="bg-amber-50 text-amber-800 border-amber-200" />
+                        )}
+                      </td>
+                      <td className="td-cell">
+                        <AgentStatusBadge status={ag.computedStatus || ag.status} />
+                      </td>
+                      <td className="td-cell font-mono text-xs">v{ag.agentVersion}</td>
+                      <td className="td-cell text-xs">
+                        <div className="font-mono">{ag.lastIpAddress || '—'}</div>
+                        <div className="text-ink-muted">{ag.osSummary || '—'}</div>
+                      </td>
+                      <td className="td-cell text-xs text-ink-secondary">{formatRelativeTime(ag.lastHeartbeatAt)}</td>
+                      <td className="td-cell text-right">
+                        {ag.status !== 'REVOKED' && can('admin.settings') && (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              disabled={busyId === `sync-${ag.id}`}
+                              onClick={() => handleSyncCommand(ag)}
+                              className="btn-secondary px-2 py-1 text-xs"
+                              title="Gửi lệnh đồng bộ cấu hình"
+                            >
+                              <Terminal className="w-3.5 h-3.5" /> Đồng bộ
+                            </button>
+                            <button
+                              disabled={busyId === ag.id}
+                              onClick={() => handleRevokeAgent(ag)}
+                              className="btn-secondary text-red-600 hover:bg-red-50 px-2 py-1 text-xs"
+                            >
+                              Thu hồi
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -595,45 +686,61 @@ export const DiscoveryPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {networks.map((n, idx) => (
-                    <tr key={n.id} className="hover:bg-slate-50/70">
-                      <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
-                      <td className="td-cell font-medium">{n.name}</td>
-                      <td className="td-cell font-mono text-xs">{n.cidr}</td>
-                      <td className="td-cell text-xs font-medium">{n.vlan || '—'}</td>
-                      <td className="td-cell text-xs text-ink-secondary">{n.description || '—'}</td>
-                      <td className="td-cell text-right">
-                        {can('discovery.scan') && (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              disabled={scanningId === n.id}
-                              onClick={() => handleRunScan(n.id)}
-                              className="btn-primary px-2.5 py-1.5 text-xs"
-                            >
-                              <Play className="w-3.5 h-3.5" />
-                              {scanningId === n.id ? 'Đang quét...' : 'Quét ngay'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openEditNetwork(n)}
-                              className="btn-secondary px-2 py-1.5 text-xs"
-                              title="Chỉnh sửa dải mạng"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteNetwork(n)}
-                              className="btn-secondary text-red-600 hover:bg-red-50 px-2 py-1.5 text-xs"
-                              title="Xóa dải mạng"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
+                  {loading ? (
+                    <tr>
+                      <td colSpan={6} className="td-cell text-center text-ink-muted py-10">
+                        Đang tải danh sách dải mạng...
                       </td>
                     </tr>
-                  ))}
+                  ) : networks.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="td-cell text-center text-ink-muted py-10">
+                        Chưa khai báo dải mạng LAN nào.
+                      </td>
+                    </tr>
+                  ) : (
+                    networks.map((n, idx) => (
+                      <tr key={n.id} className="hover:bg-slate-50/70">
+                        <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
+                        <td className="td-cell font-medium">{n.name}</td>
+                        <td className="td-cell font-mono text-xs">{n.cidr}</td>
+                        <td className="td-cell text-xs font-medium">{n.vlan || '—'}</td>
+                        <td className="td-cell text-xs text-ink-secondary">{n.description || '—'}</td>
+                        <td className="td-cell text-right">
+                          {can('discovery.scan') && (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                disabled={scanningId === n.id}
+                                onClick={() => handleRunScan(n.id)}
+                                className="btn-primary px-2.5 py-1.5 text-xs"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                                {scanningId === n.id ? 'Đang quét...' : 'Quét ngay'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditNetwork(n)}
+                                className="btn-secondary px-2 py-1.5 text-xs"
+                                title="Chỉnh sửa dải mạng"
+                                aria-label="Chỉnh sửa dải mạng"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteNetwork(n)}
+                                className="btn-secondary text-red-600 hover:bg-red-50 px-2 py-1.5 text-xs"
+                                title="Xóa dải mạng"
+                                aria-label="Xóa dải mạng"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -656,21 +763,35 @@ export const DiscoveryPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {scans.map((s, idx) => (
-                    <tr key={s.id}>
-                      <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
-                      <td className="td-cell text-xs">
-                        <span className="font-medium">{s.network?.name}</span>{' '}
-                        <span className="font-mono text-ink-muted">({s.network?.cidr})</span>
+                  {loading ? (
+                    <tr>
+                      <td colSpan={6} className="td-cell text-center text-ink-muted py-10">
+                        Đang tải lịch sử quét mạng...
                       </td>
-                      <td className="td-cell text-xs">{s.triggerType === 'MANUAL' ? 'Quét thủ công' : 'Định kỳ'}</td>
-                      <td className="td-cell text-xs">{s.triggeredBy || '—'}</td>
-                      <td className="td-cell text-xs tabular-nums">
-                        {s.hostsAlive} phản hồi / <strong className="text-brand">{s.newDevicesFound} mới</strong>
-                      </td>
-                      <td className="td-cell text-xs text-ink-secondary">{formatDateTime(s.startedAt)}</td>
                     </tr>
-                  ))}
+                  ) : scans.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="td-cell text-center text-ink-muted py-10">
+                        Chưa có lượt quét mạng nào được thực hiện.
+                      </td>
+                    </tr>
+                  ) : (
+                    scans.map((s, idx) => (
+                      <tr key={s.id}>
+                        <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
+                        <td className="td-cell text-xs">
+                          <span className="font-medium">{s.network?.name}</span>{' '}
+                          <span className="font-mono text-ink-muted">({s.network?.cidr})</span>
+                        </td>
+                        <td className="td-cell text-xs">{s.triggerType === 'MANUAL' ? 'Quét thủ công' : 'Định kỳ'}</td>
+                        <td className="td-cell text-xs">{s.triggeredBy || '—'}</td>
+                        <td className="td-cell text-xs tabular-nums">
+                          {s.hostsAlive} phản hồi / <strong className="text-brand">{s.newDevicesFound} mới</strong>
+                        </td>
+                        <td className="td-cell text-xs text-ink-secondary">{formatDateTime(s.startedAt)}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -720,7 +841,9 @@ export const DiscoveryPage: React.FC = () => {
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-line">
             <button type="button" onClick={() => setNetModalOpen(false)} className="btn-secondary">Hủy</button>
-            <button type="submit" className="btn-primary">{editingNetwork ? 'Lưu thay đổi' : 'Lưu dải mạng'}</button>
+            <button type="submit" disabled={savingNetwork} className="btn-primary">
+              {savingNetwork ? 'Đang lưu...' : editingNetwork ? 'Lưu thay đổi' : 'Lưu dải mạng'}
+            </button>
           </div>
         </form>
       </Modal>

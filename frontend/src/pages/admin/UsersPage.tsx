@@ -13,6 +13,7 @@ export const UsersPage: React.FC = () => {
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [formErr, setFormErr] = useState('');
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   // Employee searchable combobox state
@@ -33,9 +34,15 @@ export const UsersPage: React.FC = () => {
   });
 
   const load = async () => {
-    const [uRes, mRes] = await Promise.allSettled([api.get('/admin/users'), api.get('/admin/meta')]);
-    if (uRes.status === 'fulfilled') setUsers(uRes.value.data || []);
-    if (mRes.status === 'fulfilled') setMeta(mRes.value.data || { departments: [], roles: [], employees: [] });
+    setLoading(true);
+    try {
+      const [uRes, mRes] = await Promise.allSettled([api.get('/admin/users'), api.get('/admin/meta')]);
+      if (uRes.status === 'fulfilled') setUsers(uRes.value.data || []);
+      else setNotice({ type: 'err', text: 'Không thể tải danh sách tài khoản người dùng.' });
+      if (mRes.status === 'fulfilled') setMeta(mRes.value.data || { departments: [], roles: [], employees: [] });
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -160,7 +167,7 @@ export const UsersPage: React.FC = () => {
           title: selectedEmployee ? selectedEmployee.title || null : form.title,
           isActive: form.isActive,
         });
-        setNotice({ type: form.isActive ? 'ok' : 'err', text: `Đã cập nhật thông tin tài khoản "${editing.username}".` });
+        setNotice({ type: 'ok', text: `Đã cập nhật thông tin tài khoản "${editing.username}".` });
       } else {
         await api.post('/admin/users', {
           username: form.username.trim(),
@@ -191,7 +198,7 @@ export const UsersPage: React.FC = () => {
     try {
       await api.patch(`/admin/users/${u.id}/active`, { isActive: nextActive });
       setNotice({
-        type: nextActive ? 'ok' : 'err',
+        type: 'ok',
         text: `Đã chuyển tài khoản "${u.username}" sang trạng thái ${nextActive ? 'Kích hoạt' : 'Ngưng'}.`,
       });
       load();
@@ -250,8 +257,10 @@ export const UsersPage: React.FC = () => {
       <div className="panel overflow-hidden">
         {/* Mobile Card View */}
         <div className="md:hidden divide-y divide-line">
-          {filtered.length === 0 ? (
-            <div className="p-8 text-center text-xs text-ink-muted">Không có người dùng nào.</div>
+          {loading ? (
+            <div className="p-8 text-center text-xs text-ink-muted">Đang tải danh sách người dùng...</div>
+          ) : filtered.length === 0 ? (
+            <div className="p-8 text-center text-xs text-ink-muted">Không tìm thấy người dùng nào phù hợp.</div>
           ) : (
             filtered.map((u) => (
               <div key={u.id} className="p-3.5 space-y-2">
@@ -309,7 +318,20 @@ export const UsersPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((u, idx) => (
+              {loading ? (
+                <tr>
+                  <td colSpan={9} className="td-cell text-center text-ink-muted py-8">
+                    Đang tải danh sách người dùng...
+                  </td>
+                </tr>
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="td-cell text-center text-ink-muted py-8">
+                    Không tìm thấy người dùng nào phù hợp.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((u, idx) => (
                 <tr key={u.id} className="hover:bg-slate-50/70">
                   <td className="td-cell text-center font-mono text-xs text-ink-muted tabular-nums">{idx + 1}</td>
                   <td className="td-cell font-mono text-xs font-semibold text-brand">{u.username}</td>
@@ -356,12 +378,13 @@ export const UsersPage: React.FC = () => {
                     </div>
                   </td>
                   <td className="td-cell text-right">
-                    <button onClick={() => openEdit(u)} className="btn-secondary px-2 py-1 text-xs" title="Chỉnh sửa tài khoản">
+                    <button onClick={() => openEdit(u)} className="btn-secondary px-2 py-1 text-xs" title="Chỉnh sửa tài khoản" aria-label="Chỉnh sửa tài khoản">
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                   </td>
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>
@@ -523,6 +546,8 @@ export const UsersPage: React.FC = () => {
                 type="button"
                 role="switch"
                 aria-checked={form.isActive}
+                aria-label="Chuyển đổi trạng thái tài khoản"
+                title={form.isActive ? 'Nhấn để ngưng tài khoản' : 'Nhấn để kích hoạt tài khoản'}
                 onClick={() => setForm({ ...form, isActive: !form.isActive })}
                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
                   form.isActive ? 'bg-emerald-500' : 'bg-slate-300'

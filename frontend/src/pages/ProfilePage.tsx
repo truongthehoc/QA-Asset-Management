@@ -113,10 +113,11 @@ export const ProfilePage: React.FC = () => {
 
   const handleRemoveAvatar = async () => {
     setUploadingAvatar(true);
+    setProfileNotice(null);
     try {
       const res = await api.patch('/auth/profile', { avatarUrl: '' });
       updateLocalUser(res.data);
-      setProfileNotice({ type: 'error', text: 'Đã xóa ảnh đại diện.' });
+      setProfileNotice({ type: 'success', text: 'Đã xóa ảnh đại diện.' });
     } catch (err: any) {
       setProfileNotice({ type: 'error', text: err.response?.data?.message || 'Không thể xóa ảnh đại diện.' });
     } finally {
@@ -180,6 +181,7 @@ export const ProfilePage: React.FC = () => {
               <label
                 className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-brand hover:bg-brand-hover text-white flex items-center justify-center shadow cursor-pointer transition-colors"
                 title="Đổi ảnh đại diện"
+                aria-label="Đổi ảnh đại diện"
               >
                 <Camera className="w-4 h-4" />
                 <input
@@ -221,6 +223,7 @@ export const ProfilePage: React.FC = () => {
                   onClick={handleRemoveAvatar}
                   className="btn-secondary px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-50"
                   title="Xóa ảnh đại diện"
+                  aria-label="Xóa ảnh đại diện"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>

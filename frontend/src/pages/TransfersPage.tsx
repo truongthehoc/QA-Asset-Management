@@ -16,18 +16,28 @@ export const TransfersPage: React.FC = () => {
   const [orgInfo, setOrgInfo] = useState<any>(undefined);
   const [docTemplate, setDocTemplate] = useState<any>(undefined);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const load = async () => {
-    const [tr, asg, mRes] = await Promise.all([
-      api.get('/transfers'),
-      api.get('/transfers/assignments'),
-      api.get('/admin/meta'),
-    ]);
-    setTransfers(tr.data || []);
-    setAssignments(asg.data || []);
-    setCompanyTitle(mRes.data?.qrConfig?.labelTitle || '');
-    setOrgInfo(mRes.data?.orgInfo);
-    setDocTemplate(mRes.data?.docTemplate);
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [tr, asg, mRes] = await Promise.all([
+        api.get('/transfers'),
+        api.get('/transfers/assignments'),
+        api.get('/admin/meta'),
+      ]);
+      setTransfers(tr.data || []);
+      setAssignments(asg.data || []);
+      setCompanyTitle(mRes.data?.qrConfig?.labelTitle || '');
+      setOrgInfo(mRes.data?.orgInfo);
+      setDocTemplate(mRes.data?.docTemplate);
+    } catch (err: any) {
+      setLoadError(err?.response?.data?.message || 'Không thể tải danh sách bàn giao & điều chuyển. Vui lòng thử lại.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -129,6 +139,12 @@ export const TransfersPage: React.FC = () => {
         }
       />
 
+      {loadError && (
+        <div className="p-3 rounded-md border bg-red-50 border-red-200 text-red-700 text-xs">
+          {loadError}
+        </div>
+      )}
+
       <div className="flex gap-1 border-b border-line overflow-x-auto no-scrollbar">
         <button
           onClick={() => setTab('transfers')}
@@ -148,7 +164,9 @@ export const TransfersPage: React.FC = () => {
         <div className="panel overflow-hidden">
           {/* Mobile Card View */}
           <div className="md:hidden divide-y divide-line">
-            {transfers.length === 0 ? (
+            {loading ? (
+              <div className="p-8 text-center text-xs text-ink-muted">Đang tải danh sách điều chuyển...</div>
+            ) : transfers.length === 0 ? (
               <div className="p-8 text-center text-xs text-ink-muted">
                 Chưa có phiếu điều chuyển hoặc thu hồi nào.
               </div>
@@ -220,7 +238,13 @@ export const TransfersPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {transfers.length === 0 ? (
+                {loading ? (
+                  <tr>
+                    <td colSpan={9} className="td-cell text-center py-8 text-ink-muted">
+                      Đang tải danh sách điều chuyển...
+                    </td>
+                  </tr>
+                ) : transfers.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="td-cell text-center py-8 text-ink-muted">
                       Chưa có phiếu điều chuyển hoặc thu hồi nào.
@@ -288,7 +312,9 @@ export const TransfersPage: React.FC = () => {
         <div className="panel overflow-hidden">
           {/* Mobile Card View */}
           <div className="md:hidden divide-y divide-line">
-            {assignments.length === 0 ? (
+            {loading ? (
+              <div className="p-8 text-center text-xs text-ink-muted">Đang tải danh sách bàn giao...</div>
+            ) : assignments.length === 0 ? (
               <div className="p-8 text-center text-xs text-ink-muted">
                 Chưa có phiếu bàn giao tài sản nào.
               </div>
@@ -361,7 +387,13 @@ export const TransfersPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {assignments.length === 0 ? (
+                {loading ? (
+                  <tr>
+                    <td colSpan={9} className="td-cell text-center py-8 text-ink-muted">
+                      Đang tải danh sách bàn giao...
+                    </td>
+                  </tr>
+                ) : assignments.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="td-cell text-center py-8 text-ink-muted">
                       Chưa có phiếu bàn giao tài sản nào.

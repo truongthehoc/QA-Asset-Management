@@ -15,6 +15,7 @@ export const EmployeesPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [formErr, setFormErr] = useState('');
@@ -30,17 +31,22 @@ export const EmployeesPage: React.FC = () => {
   });
 
   const load = async () => {
-    const [eRes, mRes] = await Promise.allSettled([api.get('/admin/employees'), api.get('/admin/meta')]);
-    if (mRes.status === 'fulfilled') {
-      setDepartments(mRes.value.data?.departments || []);
-    }
-    if (eRes.status === 'fulfilled') {
-      setItems(Array.isArray(eRes.value.data) ? eRes.value.data : []);
-    } else {
-      setFeedback({
-        type: 'err',
-        text: (eRes.reason as any)?.response?.data?.message || 'Không tải được danh sách nhân viên. Kiểm tra backend đã cập nhật và đồng bộ DB chưa.',
-      });
+    setLoading(true);
+    try {
+      const [eRes, mRes] = await Promise.allSettled([api.get('/admin/employees'), api.get('/admin/meta')]);
+      if (mRes.status === 'fulfilled') {
+        setDepartments(mRes.value.data?.departments || []);
+      }
+      if (eRes.status === 'fulfilled') {
+        setItems(Array.isArray(eRes.value.data) ? eRes.value.data : []);
+      } else {
+        setFeedback({
+          type: 'err',
+          text: (eRes.reason as any)?.response?.data?.message || 'Không tải được danh sách nhân viên.',
+        });
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -127,7 +133,7 @@ export const EmployeesPage: React.FC = () => {
       const nextActive = !emp.isActive;
       await api.patch(`/admin/employees/${emp.id}/active`, { isActive: nextActive });
       setFeedback({
-        type: nextActive ? 'ok' : 'err',
+        type: 'ok',
         text: `Đã chuyển nhân viên "${emp.fullName}" sang trạng thái ${nextActive ? 'Đang làm việc' : 'Ngưng hoạt động'}.`,
       });
       load();
@@ -149,7 +155,7 @@ export const EmployeesPage: React.FC = () => {
     setFeedback(null);
     try {
       await api.delete(`/admin/employees/${emp.id}`);
-      setFeedback({ type: 'err', text: `Đã xóa nhân viên "${emp.fullName}".` });
+      setFeedback({ type: 'ok', text: `Đã xóa nhân viên "${emp.fullName}".` });
       load();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.response?.data?.message || 'Không thể xóa nhân viên này.' });
@@ -219,8 +225,10 @@ export const EmployeesPage: React.FC = () => {
       <div className="panel overflow-hidden">
         {/* Mobile Card View */}
         <div className="md:hidden divide-y divide-line">
-          {filtered.length === 0 ? (
-            <div className="p-8 text-center text-xs text-ink-muted">Chưa có dữ liệu nhân viên.</div>
+          {loading ? (
+            <div className="p-8 text-center text-xs text-ink-muted">Đang tải danh sách nhân viên...</div>
+          ) : filtered.length === 0 ? (
+            <div className="p-8 text-center text-xs text-ink-muted">Không tìm thấy nhân viên nào phù hợp.</div>
           ) : (
             filtered.map((emp) => (
               <div key={emp.id} className="p-3.5 space-y-2">
@@ -290,10 +298,16 @@ export const EmployeesPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {loading ? (
                 <tr>
                   <td colSpan={can('admin.catalogs') ? 9 : 8} className="td-cell text-center text-ink-muted py-8">
-                    Chưa có dữ liệu nhân viên.
+                    Đang tải danh sách nhân viên...
+                  </td>
+                </tr>
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={can('admin.catalogs') ? 9 : 8} className="td-cell text-center text-ink-muted py-8">
+                    Không tìm thấy nhân viên nào phù hợp.
                   </td>
                 </tr>
               ) : (
@@ -328,6 +342,8 @@ export const EmployeesPage: React.FC = () => {
                           type="button"
                           role="switch"
                           aria-checked={emp.isActive}
+                          aria-label={emp.isActive ? `Ngưng nhân viên ${emp.fullName}` : `Kích hoạt nhân viên ${emp.fullName}`}
+                          title={emp.isActive ? 'Đang hoạt động — nhấn để ngưng' : 'Đang ngưng — nhấn để kích hoạt'}
                           disabled={!can('admin.catalogs') || togglingId === emp.id}
                           onClick={() => handleToggleActive(emp)}
                           className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-brand/30 disabled:opacity-50 ${
@@ -483,6 +499,8 @@ export const EmployeesPage: React.FC = () => {
                 type="button"
                 role="switch"
                 aria-checked={form.isActive}
+                aria-label="Chuyển đổi trạng thái làm việc"
+                title={form.isActive ? 'Nhấn để ngưng hoạt động' : 'Nhấn để kích hoạt'}
                 onClick={() => setForm({ ...form, isActive: !form.isActive })}
                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
                   form.isActive ? 'bg-emerald-500' : 'bg-slate-300'

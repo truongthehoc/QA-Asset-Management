@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Pencil, Trash2, Search } from 'lucide-react';
+import { Plus, Pencil, Trash2, Search, CheckCircle2, AlertCircle } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useDialog } from '../../contexts/DialogContext';
@@ -14,12 +14,22 @@ export const DepartmentsPage: React.FC = () => {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [form, setForm] = useState({ code: '', name: '', locationId: '', description: '' });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [formErr, setFormErr] = useState('');
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const load = async () => {
-    const res = await api.get('/admin/meta');
-    setItems(res.data.departments || []);
-    setLocations(res.data.locations || []);
+    setLoading(true);
+    try {
+      const res = await api.get('/admin/meta');
+      setItems(res.data.departments || []);
+      setLocations(res.data.locations || []);
+    } catch (err: any) {
+      setNotice({ type: 'err', text: err?.response?.data?.message || 'Không thể tải danh mục phòng ban.' });
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -34,12 +44,14 @@ export const DepartmentsPage: React.FC = () => {
 
   const openCreate = () => {
     setEditing(null);
+    setFormErr('');
     setForm({ code: '', name: '', locationId: '', description: '' });
     setOpen(true);
   };
 
   const openEdit = (d: any) => {
     setEditing(d);
+    setFormErr('');
     setForm({
       code: d.code || '',
       name: d.name || '',
@@ -52,6 +64,8 @@ export const DepartmentsPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setNotice(null);
+    setFormErr('');
+    setSaving(true);
     const payload = {
       ...form,
       locationId: form.locationId || null,
@@ -70,7 +84,9 @@ export const DepartmentsPage: React.FC = () => {
       setOpen(false);
       load();
     } catch (err: any) {
-      setNotice({ type: 'err', text: err.response?.data?.message || 'Không thể lưu phòng ban.' });
+      setFormErr(err.response?.data?.message || 'Không thể lưu phòng ban.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -100,18 +116,21 @@ export const DepartmentsPage: React.FC = () => {
     if (!ok) return;
     try {
       await api.delete(`/admin/departments/${d.id}`);
-      setNotice({ type: 'err', text: `Đã xóa phòng ban "${d.name}".` });
+      setNotice({ type: 'ok', text: `Đã xóa phòng ban "${d.name}".` });
       load();
     } catch (err: any) {
       setNotice({ type: 'err', text: err.response?.data?.message || 'Không thể xóa phòng ban này.' });
     }
   };
 
+  const q = search.trim().toLowerCase();
   const filtered = items.filter(
     (d) =>
-      !search.trim() ||
-      d.name.toLowerCase().includes(search.toLowerCase()) ||
-      d.code.toLowerCase().includes(search.toLowerCase()),
+      !q ||
+      (d.name || '').toLowerCase().includes(q) ||
+      (d.code || '').toLowerCase().includes(q) ||
+      (d.location?.name || '').toLowerCase().includes(q) ||
+      (d.description || '').toLowerCase().includes(q),
   );
 
   return (
@@ -130,13 +149,14 @@ export const DepartmentsPage: React.FC = () => {
 
       {notice && (
         <div
-          className={`p-3 rounded-md border text-sm ${
+          className={`p-3 rounded-md border text-sm flex items-center gap-2 ${
             notice.type === 'ok'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : 'bg-red-50 border-red-200 text-red-700'
           }`}
         >
-          {notice.text}
+          {notice.type === 'ok' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+          <span>{notice.text}</span>
         </div>
       )}
 
@@ -155,8 +175,10 @@ export const DepartmentsPage: React.FC = () => {
       <div className="panel overflow-hidden">
         {/* Mobile Card View */}
         <div className="md:hidden divide-y divide-line">
-          {filtered.length === 0 ? (
-            <div className="p-8 text-center text-xs text-ink-muted">Chưa có dữ liệu phòng ban.</div>
+          {loading ? (
+            <div className="p-8 text-center text-xs text-ink-muted">Đang tải danh mục phòng ban...</div>
+          ) : filtered.length === 0 ? (
+            <div className="p-8 text-center text-xs text-ink-muted">Không tìm thấy phòng ban nào phù hợp.</div>
           ) : (
             filtered.map((d) => (
               <div key={d.id} className="p-3.5 space-y-2">
@@ -214,8 +236,10 @@ export const DepartmentsPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
-                <tr><td colSpan={8} className="td-cell text-center text-ink-muted py-8">Chưa có dữ liệu phòng ban.</td></tr>
+              {loading ? (
+                <tr><td colSpan={can('admin.catalogs') ? 8 : 7} className="td-cell text-center text-ink-muted py-8">Đang tải danh mục phòng ban...</td></tr>
+              ) : filtered.length === 0 ? (
+                <tr><td colSpan={can('admin.catalogs') ? 8 : 7} className="td-cell text-center text-ink-muted py-8">Không tìm thấy phòng ban nào phù hợp.</td></tr>
               ) : (
                 filtered.map((d, idx) => (
                   <tr key={d.id} className="hover:bg-slate-50/70">
@@ -268,6 +292,11 @@ export const DepartmentsPage: React.FC = () => {
 
       <Modal open={open} onClose={() => setOpen(false)} title={editing ? 'Chỉnh sửa phòng ban' : 'Thêm phòng ban mới'} maxWidth="max-w-lg">
         <form onSubmit={handleSubmit} className="space-y-3.5">
+          {formErr && (
+            <div className="p-2.5 rounded bg-red-50 border border-red-200 text-xs text-red-700">
+              {formErr}
+            </div>
+          )}
           <div>
             <label className="label-field">Mã phòng ban <span className="text-red-500">*</span></label>
             <input
@@ -310,7 +339,9 @@ export const DepartmentsPage: React.FC = () => {
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-line">
             <button type="button" onClick={() => setOpen(false)} className="btn-secondary">Hủy</button>
-            <button type="submit" className="btn-primary">{editing ? 'Lưu thay đổi' : 'Lưu phòng ban'}</button>
+            <button type="submit" disabled={saving} className="btn-primary">
+              {saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : 'Lưu phòng ban'}
+            </button>
           </div>
         </form>
       </Modal>

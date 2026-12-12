@@ -292,6 +292,8 @@ export const DiscoveryApprovePage: React.FC = () => {
     setPendingDocs((prev) => prev.filter((d) => d.localId !== localId));
   };
 
+  const approvedAssetIdRef = useRef<string | null>(null);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!device) return;
@@ -300,55 +302,69 @@ export const DiscoveryApprovePage: React.FC = () => {
     setSaveStage('Đang phê duyệt và ghi nhận tài sản...');
 
     try {
-      const manualCode = form.assetCode.trim();
-      const res = await api.post(`/discovery/devices/${device.id}/approve`, {
-        codeMode: manualCode ? 'MANUAL' : 'AUTO',
-        assetCode: manualCode || undefined,
-        name: form.name,
-        assetTypeId: form.assetTypeId,
-        status: form.status,
-        serialNumber: form.serialNumber || undefined,
-        manufacturer: form.manufacturer || undefined,
-        model: form.model || undefined,
-        hostname: form.hostname || undefined,
-        managingDepartmentId: form.managingDepartmentId || undefined,
-        usingDepartmentId: form.usingDepartmentId || undefined,
-        assignedEmployeeId: form.assignedEmployeeId || undefined,
-        assignedUserName: form.assignedUserName || undefined,
-        locationId: form.locationId || undefined,
-        locationDetail: form.locationDetail || undefined,
-        handoverDate: form.handoverDate || undefined,
-        handoverBy: form.handoverBy || undefined,
-        receivedBy: form.receivedBy || form.assignedUserName || undefined,
-        notes: form.notes || undefined,
-        purchase: {
-          purchaseDate: form.purchaseDate || undefined,
-          inUseDate: form.inUseDate || undefined,
-          supplierId: form.supplierId || undefined,
-          contractNumber: form.contractNumber || undefined,
-          invoiceNumber: form.invoiceNumber || undefined,
-          purchasePrice: form.purchasePrice ? Number(form.purchasePrice) : undefined,
-          fundingSource: form.fundingSource || undefined,
-          warrantyStartDate: form.warrantyStartDate || undefined,
-          warrantyEndDate: form.warrantyEndDate || undefined,
-        },
-      });
+      let assetId = approvedAssetIdRef.current;
+      if (!assetId) {
+        const manualCode = form.assetCode.trim();
+        const res = await api.post(`/discovery/devices/${device.id}/approve`, {
+          codeMode: manualCode ? 'MANUAL' : 'AUTO',
+          assetCode: manualCode || undefined,
+          name: form.name,
+          assetTypeId: form.assetTypeId,
+          status: form.status,
+          serialNumber: form.serialNumber || undefined,
+          manufacturer: form.manufacturer || undefined,
+          model: form.model || undefined,
+          hostname: form.hostname || undefined,
+          managingDepartmentId: form.managingDepartmentId || undefined,
+          usingDepartmentId: form.usingDepartmentId || undefined,
+          assignedEmployeeId: form.assignedEmployeeId || undefined,
+          assignedUserName: form.assignedUserName || undefined,
+          locationId: form.locationId || undefined,
+          locationDetail: form.locationDetail || undefined,
+          handoverDate: form.handoverDate || undefined,
+          handoverBy: form.handoverBy || undefined,
+          receivedBy: form.receivedBy || form.assignedUserName || undefined,
+          notes: form.notes || undefined,
+          purchase: {
+            purchaseDate: form.purchaseDate || undefined,
+            inUseDate: form.inUseDate || undefined,
+            supplierId: form.supplierId || undefined,
+            contractNumber: form.contractNumber || undefined,
+            invoiceNumber: form.invoiceNumber || undefined,
+            purchasePrice: form.purchasePrice ? Number(form.purchasePrice) : undefined,
+            fundingSource: form.fundingSource || undefined,
+            warrantyStartDate: form.warrantyStartDate || undefined,
+            warrantyEndDate: form.warrantyEndDate || undefined,
+          },
+        });
+        assetId = res.data?.id || null;
+        approvedAssetIdRef.current = assetId;
+      }
 
-      const createdAsset = res.data;
-
-      if (pendingDocs.length > 0 && createdAsset?.id) {
-        for (let i = 0; i < pendingDocs.length; i++) {
-          const item = pendingDocs[i];
-          setSaveStage(`Đang tải lên hồ sơ (${i + 1}/${pendingDocs.length}): ${item.file.name}...`);
+      if (pendingDocs.length > 0 && assetId) {
+        const remaining = [...pendingDocs];
+        while (remaining.length > 0) {
+          const item = remaining[0];
+          const doneCount = pendingDocs.length - remaining.length + 1;
+          setSaveStage(`Đang tải lên hồ sơ (${doneCount}/${pendingDocs.length}): ${item.file.name}...`);
           const fd = new FormData();
           fd.append('file', item.file);
           fd.append('docType', item.docType);
           fd.append('notes', item.notes);
-          await api.post(`/assets/${createdAsset.id}/documents`, fd);
+          try {
+            await api.post(`/assets/${assetId}/documents`, fd);
+            remaining.shift();
+          } catch (uploadErr: any) {
+            setPendingDocs(remaining);
+            setErrorMsg(
+              `Thiết bị đã được duyệt thành tài sản nhưng tải tệp "${item.file.name}" thất bại (${uploadErr?.response?.data?.message || 'Lỗi mạng'}). Nhấn Duyệt lại để chỉ tải các tệp còn lại.`,
+            );
+            return;
+          }
         }
       }
 
-      navigate(createdAsset?.id ? `/assets/${createdAsset.id}` : '/discovery');
+      navigate(assetId ? `/assets/${assetId}` : '/discovery');
     } catch (err: any) {
       setErrorMsg(err.response?.data?.message || 'Không thể phê duyệt thiết bị. Vui lòng kiểm tra lại thông tin.');
     } finally {
@@ -878,6 +894,7 @@ export const DiscoveryApprovePage: React.FC = () => {
                         ...form,
                         assignedEmployeeId: empId,
                         assignedUserName: chosen ? chosen.fullName : '',
+                        usingDepartmentId: form.usingDepartmentId || chosen?.departmentId || '',
                         receivedBy: form.receivedBy || (chosen ? chosen.fullName : ''),
                       });
                     }}
@@ -1094,14 +1111,14 @@ export const DiscoveryApprovePage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0 w-full sm:w-auto">
               <select
                 value={defaultDocType}
                 onChange={(e) => {
                   setDefaultDocType(e.target.value);
                   pendingDocTypeRef.current = e.target.value;
                 }}
-                className="input-field w-52 text-xs py-1.5"
+                className="input-field sm:w-52 flex-1 sm:flex-initial text-xs py-1.5"
                 title="Loại hồ sơ mặc định khi thêm tệp"
               >
                 {Object.entries(DOC_TYPE_LABELS).map(([k, v]) => (

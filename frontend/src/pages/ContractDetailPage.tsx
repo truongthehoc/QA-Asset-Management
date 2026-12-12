@@ -131,8 +131,10 @@ export const ContractDetailPage: React.FC = () => {
     }
   };
 
+  const [deleting, setDeleting] = useState(false);
+
   const handleDelete = async () => {
-    if (!id) return;
+    if (!id || deleting) return;
     const ok = await confirm({
       title: 'Xóa hợp đồng',
       message: `Xác nhận xóa hợp đồng "${contract?.contractCode}"? Thao tác này không thể hoàn tác.`,
@@ -140,11 +142,13 @@ export const ContractDetailPage: React.FC = () => {
       tone: 'danger',
     });
     if (!ok) return;
+    setDeleting(true);
     try {
       await api.delete(`/contracts/${id}`);
       navigate('/contracts');
     } catch (err: any) {
       setNotice({ type: 'error', text: err.response?.data?.message || 'Không thể xóa hợp đồng.' });
+      setDeleting(false);
     }
   };
 
@@ -186,7 +190,7 @@ export const ContractDetailPage: React.FC = () => {
     try {
       await api.delete(`/contracts/${id}/documents/${docId}`);
       await load();
-      setNotice({ type: 'error', text: 'Đã xóa tệp đính kèm.' });
+      setNotice({ type: 'success', text: 'Đã xóa tệp đính kèm.' });
     } catch (err: any) {
       setNotice({ type: 'error', text: err.response?.data?.message || 'Không thể xóa tệp.' });
     }
@@ -233,8 +237,8 @@ export const ContractDetailPage: React.FC = () => {
         </div>
 
         {can('assets.delete') && (
-          <button type="button" onClick={handleDelete} className="btn-danger text-xs self-start">
-            <Trash2 className="w-3.5 h-3.5" /> Xóa hợp đồng
+          <button type="button" disabled={deleting} onClick={handleDelete} className="btn-danger text-xs self-start">
+            <Trash2 className="w-3.5 h-3.5" /> {deleting ? 'Đang xóa...' : 'Xóa hợp đồng'}
           </button>
         )}
       </div>
@@ -467,7 +471,13 @@ export const ContractDetailPage: React.FC = () => {
                     <FileText className="w-3.5 h-3.5 text-brand" />
                     <span className="max-w-[180px] truncate">{f.name}</span>
                     <span className="text-[11px] font-mono text-ink-muted">({formatBytes(f.size)})</span>
-                    <button type="button" onClick={() => setDocFiles((prev) => prev.filter((_, idx) => idx !== i))} className="text-ink-muted hover:text-red-600">
+                    <button
+                      type="button"
+                      onClick={() => setDocFiles((prev) => prev.filter((_, idx) => idx !== i))}
+                      className="text-ink-muted hover:text-red-600"
+                      title="Bỏ tệp này"
+                      aria-label="Bỏ tệp này"
+                    >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </span>
@@ -496,13 +506,23 @@ export const ContractDetailPage: React.FC = () => {
                 <div className="inline-flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => downloadAuthorizedFile(`/contracts/documents/${doc.id}/download`, doc.originalName)}
+                    onClick={() =>
+                      downloadAuthorizedFile(`/contracts/documents/${doc.id}/download`, doc.originalName).catch(
+                        (err: any) => setNotice({ type: 'error', text: err?.message || 'Không thể tải tệp đính kèm.' }),
+                      )
+                    }
                     className="btn-secondary px-2.5 py-1 text-xs"
                   >
                     <Download className="w-3.5 h-3.5" /> Tải về
                   </button>
                   {canDocs && (
-                    <button type="button" onClick={() => handleDeleteDoc(doc.id)} className="btn-danger px-2 py-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteDoc(doc.id)}
+                      className="btn-danger px-2 py-1 text-xs"
+                      title="Xóa tệp đính kèm"
+                      aria-label="Xóa tệp đính kèm"
+                    >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   )}

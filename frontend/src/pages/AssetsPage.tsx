@@ -52,12 +52,12 @@ const TYPE_CARD_THEMES = [
     watermark: 'text-[#006E96]',
   },
   {
-    bg: 'bg-gradient-to-br from-violet-50/90 via-white to-purple-50/70',
-    border: 'border-violet-200/80',
-    activeRing: 'border-violet-600 ring-2 ring-violet-500/25',
-    iconBox: 'bg-violet-500/12 text-violet-700',
-    accentBar: 'bg-violet-500',
-    watermark: 'text-violet-600',
+    bg: 'bg-gradient-to-br from-teal-50/90 via-white to-emerald-50/60',
+    border: 'border-teal-200/80',
+    activeRing: 'border-teal-700 ring-2 ring-teal-600/25',
+    iconBox: 'bg-teal-500/12 text-teal-700',
+    accentBar: 'bg-teal-600',
+    watermark: 'text-teal-700',
   },
   {
     bg: 'bg-gradient-to-br from-emerald-50/85 via-white to-teal-50/70',
@@ -84,12 +84,12 @@ const TYPE_CARD_THEMES = [
     watermark: 'text-rose-600',
   },
   {
-    bg: 'bg-gradient-to-br from-indigo-50/85 via-white to-blue-50/70',
-    border: 'border-indigo-200/80',
-    activeRing: 'border-indigo-600 ring-2 ring-indigo-500/25',
-    iconBox: 'bg-indigo-500/12 text-indigo-700',
-    accentBar: 'bg-indigo-500',
-    watermark: 'text-indigo-600',
+    bg: 'bg-gradient-to-br from-slate-50/90 via-white to-sky-50/70',
+    border: 'border-slate-200/90',
+    activeRing: 'border-sky-700 ring-2 ring-sky-600/25',
+    iconBox: 'bg-sky-600/12 text-sky-800',
+    accentBar: 'bg-sky-700',
+    watermark: 'text-sky-700',
   },
 ];
 
@@ -136,6 +136,7 @@ export const AssetsPage: React.FC = () => {
   const [allAssets, setAllAssets] = useState<any[]>([]);
   const [meta, setMeta] = useState<any>({ departments: [], assetTypes: [], locations: [], suppliers: [], employees: [] });
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
 
@@ -191,13 +192,25 @@ export const AssetsPage: React.FC = () => {
       const res = await api.get('/assets', { params });
       setAssets(res.data || []);
       if (!silent) setCurrentPage(1);
+    } catch (err: any) {
+      if (!silent) {
+        setNotice({
+          type: 'err',
+          text: err?.response?.data?.message || 'Không thể tải danh sách tài sản. Vui lòng thử lại.',
+        });
+      }
     } finally {
       if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    api.get('/admin/meta').then((r) => setMeta(r.data));
+    api
+      .get('/admin/meta')
+      .then((r) => setMeta(r.data))
+      .catch(() => {
+        setNotice({ type: 'err', text: 'Không thể tải danh mục bộ lọc. Một số tùy chọn lọc có thể chưa sẵn sàng.' });
+      });
     loadSummary();
   }, []);
 
@@ -327,7 +340,7 @@ export const AssetsPage: React.FC = () => {
           notes: actionForm.notes.trim() || undefined,
         });
         setNotice({
-          type: 'err',
+          type: 'ok',
           text: `Đã thu hồi tài sản "${actionAsset.assetCode}" về Kho IT (Chưa phân bổ).`,
         });
       } else {
@@ -569,13 +582,13 @@ export const AssetsPage: React.FC = () => {
       value: stats.unallocated,
       sub: 'Sẵn sàng cấp phát tại kho',
       icon: PackageOpen,
-      bg: 'bg-gradient-to-br from-indigo-50/80 via-white to-sky-50/90',
-      border: 'border-indigo-200/80',
-      activeRing: 'border-indigo-600 ring-2 ring-indigo-500/20',
-      iconBox: 'bg-indigo-500/12 text-indigo-700',
-      watermark: 'text-indigo-600',
-      orb: 'bg-indigo-500/10',
-      accentBar: 'bg-indigo-500',
+      bg: 'bg-gradient-to-br from-slate-50/90 via-white to-sky-50/80',
+      border: 'border-slate-200/90',
+      activeRing: 'border-sky-700 ring-2 ring-sky-600/20',
+      iconBox: 'bg-sky-600/12 text-sky-800',
+      watermark: 'text-sky-700',
+      orb: 'bg-sky-600/10',
+      accentBar: 'bg-sky-700',
       active: statusFilter === 'UNALLOCATED',
       onClick: () => setStatusFilter((s) => (s === 'UNALLOCATED' ? '' : 'UNALLOCATED')),
     },
@@ -613,8 +626,23 @@ export const AssetsPage: React.FC = () => {
     },
   ];
 
+  const handleExportCsv = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      await downloadAuthorizedFile('/reports/export?type=assets', 'danh-sach-tai-san.csv');
+    } catch (err: any) {
+      setNotice({
+        type: 'err',
+        text: err?.message || 'Không thể xuất tệp danh sách tài sản. Vui lòng thử lại.',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-3.5 lg:h-[calc(100vh-3.5rem-3rem)] lg:min-h-[520px] lg:overflow-hidden">
+    <div className="flex flex-col gap-3.5">
       <PageHeader
         className="mb-0 shrink-0"
         title="Quản lý tài sản"
@@ -622,10 +650,11 @@ export const AssetsPage: React.FC = () => {
         actions={
           <>
             <button
-              onClick={() => downloadAuthorizedFile('/reports/export?type=assets', 'danh-sach-tai-san.csv')}
+              disabled={exporting}
+              onClick={handleExportCsv}
               className="btn-secondary"
             >
-              <Download className="w-4 h-4" /> Xuất Excel/CSV
+              <Download className="w-4 h-4" /> {exporting ? 'Đang xuất...' : 'Xuất Excel/CSV'}
             </button>
             {can('assets.write') && (
               <Link to="/assets/new" className="btn-primary">
@@ -1097,6 +1126,7 @@ export const AssetsPage: React.FC = () => {
                                     : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
                                 }`}
                                 title={hasHolder ? 'Điều chuyển / Thu hồi tài sản' : 'Cấp phát tài sản'}
+                                aria-label={hasHolder ? 'Điều chuyển / Thu hồi tài sản' : 'Cấp phát tài sản'}
                               >
                                 {hasHolder ? (
                                   <ArrowLeftRight className="w-3.5 h-3.5" />
@@ -1110,6 +1140,7 @@ export const AssetsPage: React.FC = () => {
                             onClick={() => setQrAsset(a)}
                             className="btn-secondary p-1.5"
                             title="In tem mã QR"
+                            aria-label="In tem mã QR"
                           >
                             <QrCode className="w-3.5 h-3.5" />
                           </button>

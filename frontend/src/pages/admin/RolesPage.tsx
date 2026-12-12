@@ -137,6 +137,8 @@ export const RolesPage: React.FC = () => {
 
   const permByCode = new Map<string, any>(permissions.map((p) => [p.code, p]));
 
+  const [loading, setLoading] = useState(true);
+
   const syncSelectedPerms = (role: any) => {
     if (!role) {
       setSelectedPermIds(new Set());
@@ -151,20 +153,27 @@ export const RolesPage: React.FC = () => {
   };
 
   const load = async (keepRoleId?: string) => {
-    const res = await api.get('/admin/meta');
-    const fetchedRoles = res.data.roles || [];
-    const fetchedPerms = res.data.permissions || [];
-    setRoles(fetchedRoles);
-    setPermissions(fetchedPerms);
+    setLoading(true);
+    try {
+      const res = await api.get('/admin/meta');
+      const fetchedRoles = res.data.roles || [];
+      const fetchedPerms = res.data.permissions || [];
+      setRoles(fetchedRoles);
+      setPermissions(fetchedPerms);
 
-    const targetId = keepRoleId || selectedRoleId;
-    const matched = fetchedRoles.find((r: any) => r.id === targetId) || fetchedRoles[0] || null;
-    if (matched) {
-      setSelectedRoleId(matched.id);
-      syncSelectedPerms(matched);
-    } else {
-      setSelectedRoleId('');
-      syncSelectedPerms(null);
+      const targetId = keepRoleId || selectedRoleId;
+      const matched = fetchedRoles.find((r: any) => r.id === targetId) || fetchedRoles[0] || null;
+      if (matched) {
+        setSelectedRoleId(matched.id);
+        syncSelectedPerms(matched);
+      } else {
+        setSelectedRoleId('');
+        syncSelectedPerms(null);
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Không thể tải cấu hình phân quyền.' });
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -400,11 +409,11 @@ export const RolesPage: React.FC = () => {
         </div>
       )}
 
-      {/* Split Layout 2:8 */}
-      <div className="grid grid-cols-1 lg:grid-cols-10 gap-4 items-start">
-        {/* LEFT PANEL (2/10): Danh sách nhóm quyền */}
-        <div className="lg:col-span-2 panel overflow-hidden">
-          <div className="px-4 h-[76px] border-b border-line bg-slate-50/50 flex flex-col justify-center">
+      {/* Split Layout 3:9 on lg for readable role names at 1366px */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* LEFT PANEL (3/12): Danh sách nhóm quyền */}
+        <div className="lg:col-span-3 panel overflow-hidden">
+          <div className="px-4 py-3 min-h-[76px] border-b border-line bg-slate-50/50 flex flex-col justify-center">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-ink-primary truncate">Danh sách nhóm quyền</h2>
               <Badge label={`${roles.length}`} cls="bg-brand-soft text-brand border-sky-200" />
@@ -418,7 +427,12 @@ export const RolesPage: React.FC = () => {
           </div>
 
           <div className="divide-y divide-slate-100">
-            {roles.map((r, idx) => {
+            {loading && roles.length === 0 ? (
+              <div className="p-6 text-center text-xs text-ink-muted">Đang tải nhóm quyền...</div>
+            ) : roles.length === 0 ? (
+              <div className="p-6 text-center text-xs text-ink-muted">Chưa có nhóm quyền nào.</div>
+            ) : (
+              roles.map((r, idx) => {
               const isSelected = r.id === selectedRoleId;
               const isRoleSuper = r.code === 'SYSTEM_ADMIN';
               const permCount = isRoleSuper ? permissions.length : r.permissions?.length ?? 0;
@@ -459,6 +473,7 @@ export const RolesPage: React.FC = () => {
                           onClick={(e) => openEditModal(e, r)}
                           className="p-1 text-slate-400 hover:text-brand hover:bg-white rounded"
                           title="Sửa thông tin nhóm quyền"
+                          aria-label="Sửa thông tin nhóm quyền"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -468,6 +483,7 @@ export const RolesPage: React.FC = () => {
                             onClick={(e) => handleDeleteRole(e, r)}
                             className="p-1 text-slate-400 hover:text-red-600 hover:bg-white rounded"
                             title="Xóa nhóm quyền"
+                            aria-label="Xóa nhóm quyền"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -477,15 +493,18 @@ export const RolesPage: React.FC = () => {
                   </div>
                 </div>
               );
-            })}
+            })
+            )}
           </div>
         </div>
 
-        {/* RIGHT PANEL (8/10): Ma trận phân quyền theo nhóm chức năng x hành động */}
-        <div className="lg:col-span-8 panel overflow-hidden">
-          {selectedRole ? (
+        {/* RIGHT PANEL (9/12): Ma trận phân quyền theo nhóm chức năng x hành động */}
+        <div className="lg:col-span-9 panel overflow-hidden">
+          {loading && !selectedRole ? (
+            <div className="p-10 text-center text-sm text-ink-muted">Đang tải ma trận phân quyền...</div>
+          ) : selectedRole ? (
             <>
-              <div className="px-5 h-[76px] border-b border-line flex items-center justify-between gap-3 bg-slate-50/50">
+              <div className="px-5 py-3 min-h-[76px] border-b border-line flex flex-wrap items-center justify-between gap-3 bg-slate-50/50">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <ShieldCheck className="w-4 h-4 text-brand shrink-0" />
