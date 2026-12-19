@@ -50,6 +50,12 @@ const LICENSE_STATUS_COLORS: Record<string, string> = {
   EXPIRING_SOON: '#F59E0B',
   EXPIRED: '#EF4444',
 };
+const WARRANTY_STATUS_COLORS: Record<string, string> = {
+  VALID: '#22C55E',
+  EXPIRING: '#F59E0B',
+  EXPIRED: '#EF4444',
+  UNKNOWN: '#94A3B8',
+};
 
 const Sparkline: React.FC<{ color: string; variant?: number }> = ({ color, variant = 0 }) => {
   const paths = [
@@ -333,10 +339,10 @@ export const DashboardPage: React.FC = () => {
     color: DONUT_PALETTE[idx % DONUT_PALETTE.length],
   }));
 
-  const softwarePubDonut = (charts.softwareByPublisher || []).map((item: any, idx: number) => ({
+  const warrantyDonut = (charts.warrantyByStatus || []).map((item: any) => ({
     name: item.name,
     value: item.value,
-    color: DONUT_PALETTE[idx % DONUT_PALETTE.length],
+    color: WARRANTY_STATUS_COLORS[item.key] || '#94A3B8',
   }));
 
   const byStatusDonut = (charts.byStatus || []).map((item: any, idx: number) => ({
@@ -450,13 +456,13 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <DonutCard
-          title="Phần mềm đang cài đặt"
-          icon={<Layers className="w-4 h-4 text-violet-600 shrink-0" />}
-          linkTo="/software?tab=catalog"
-          data={softwarePubDonut}
-          centerValue={kpis.totalUniqueSoftware || 0}
-          centerLabel="Phần mềm"
-          emptyText="Chưa có dữ liệu từ Agent"
+          title="Tình trạng bảo hành"
+          icon={<ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />}
+          linkTo="/assets"
+          data={warrantyDonut}
+          centerValue={kpis.totalAssets || 0}
+          centerLabel="Tài sản"
+          emptyText="Chưa có dữ liệu bảo hành"
         />
       </div>
 

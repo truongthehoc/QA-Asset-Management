@@ -6,85 +6,14 @@ import { JwtAuthGuard, PermissionsGuard, RequirePermissions, CurrentUser, AuthUs
 
 @Injectable()
 export class DashboardService {
-  private softwareStatsCache: {
-    expiresAt: number;
-    totalUniqueSoftware: number;
-    softwareByPublisher: Array<{ name: string; value: number }>;
-  } | null = null;
-
   constructor(private readonly prisma: PrismaService) {}
-
-  private async getSoftwareStatsCached(): Promise<{
-    totalUniqueSoftware: number;
-    softwareByPublisher: Array<{ name: string; value: number }>;
-  }> {
-    const nowMs = Date.now();
-    if (this.softwareStatsCache && this.softwareStatsCache.expiresAt > nowMs) {
-      return {
-        totalUniqueSoftware: this.softwareStatsCache.totalUniqueSoftware,
-        softwareByPublisher: this.softwareStatsCache.softwareByPublisher,
-      };
-    }
-
-    const [bucketRows, uniqueRows] = await Promise.all([
-      this.prisma.$queryRaw<Array<{ bucket: string; cnt: bigint | number }>>`
-        WITH latest_snaps AS (
-          SELECT id FROM (
-            SELECT s.id, ROW_NUMBER() OVER (PARTITION BY s.agentId ORDER BY s.collectedAt DESC) AS rn
-            FROM DeviceSnapshot s
-            INNER JOIN DeviceAgent a ON a.id = s.agentId
-            WHERE a.status <> 'REVOKED'
-          ) t WHERE rn = 1
-        )
-        SELECT
-          CASE
-            WHEN LOWER(COALESCE(sw.publisher, '')) LIKE '%microsoft%' THEN 'Microsoft'
-            WHEN LOWER(COALESCE(sw.publisher, '')) LIKE '%adobe%' THEN 'Adobe'
-            WHEN LOWER(COALESCE(sw.publisher, '')) LIKE '%google%' THEN 'Google'
-            WHEN LOWER(COALESCE(sw.publisher, '')) LIKE '%autodesk%' THEN 'Autodesk'
-            ELSE 'Khác'
-          END AS bucket,
-          COUNT(*) AS cnt
-        FROM DeviceSoftware sw
-        INNER JOIN latest_snaps ls ON ls.id = sw.snapshotId
-        GROUP BY bucket
-      `,
-      this.prisma.$queryRaw<Array<{ uniqueCount: bigint | number }>>`
-        WITH latest_snaps AS (
-          SELECT id FROM (
-            SELECT s.id, ROW_NUMBER() OVER (PARTITION BY s.agentId ORDER BY s.collectedAt DESC) AS rn
-            FROM DeviceSnapshot s
-            INNER JOIN DeviceAgent a ON a.id = s.agentId
-            WHERE a.status <> 'REVOKED'
-          ) t WHERE rn = 1
-        )
-        SELECT COUNT(DISTINCT LOWER(sw.displayName)) AS uniqueCount
-        FROM DeviceSoftware sw
-        INNER JOIN latest_snaps ls ON ls.id = sw.snapshotId
-      `,
-    ]);
-
-    const softwareByPublisher = bucketRows
-      .map((r) => ({ name: String(r.bucket), value: Number(r.cnt || 0) }))
-      .filter((r) => r.value > 0)
-      .sort((a, b) => (a.name === 'Khác' ? 1 : b.name === 'Khác' ? -1 : b.value - a.value));
-    const totalUniqueSoftware = Number(uniqueRows?.[0]?.uniqueCount || 0);
-
-    this.softwareStatsCache = {
-      expiresAt: nowMs + 60_000,
-      totalUniqueSoftware,
-      softwareByPublisher,
-    };
-
-    return { totalUniqueSoftware, softwareByPublisher };
-  }
 
   async getOverview(user: AuthUser) {
     const scopeWhere = buildAssetScopeWhere(user);
     const offlineSetting = await this.prisma.systemSetting.findUnique({ where: { key: 'agent.offline_threshold_min' } });
     const offlineCutoff = new Date(Date.now() - (Number(offlineSetting?.value) || 15) * 60_000);
 
-    const [assets, licenses, contracts, pendingApproval, pendingConfigChanges, pendingChangesList, totalAgents, agentsOnline, softwareStats, alerts, recentChanges, enrollmentTokens] =
+    const [assets, licenses, contracts, pendingApproval, pendingConfigChanges, pendingChangesList, totalAgents, agentsOnline, alerts, recentChanges, enrollmentTokens] =
       await Promise.all([
         this.prisma.asset.findMany({
           where: scopeWhere,
@@ -132,7 +61,6 @@ export class DashboardService {
             lastHeartbeatAt: { gte: offlineCutoff },
           },
         }),
-        this.getSoftwareStatsCached(),
         this.prisma.alertEvent.findMany({
           orderBy: { detectedAt: 'desc' },
           take: 100,
@@ -160,8 +88,10 @@ export class DashboardService {
     const unallocated = assets.filter((a) => a.status === 'UNALLOCATED').length;
     const maintenance = assets.filter((a) => a.status === 'MAINTENANCE').length;
 
+    let warrantyValid = 0;
     let warrantyExpiring = 0;
     let warrantyExpired = 0;
+    let warrantyUnknown = 0;
     let totalValue = 0;
     for (const a of assets) {
       if (a.purchase?.purchasePrice) totalValue += a.purchase.purchasePrice;
@@ -169,6 +99,9 @@ export class DashboardService {
       if (wEnd) {
         if (wEnd < now) warrantyExpired++;
         else if (wEnd <= soonDate) warrantyExpiring++;
+        else warrantyValid++;
+      } else {
+        warrantyUnknown++;
       }
     }
 
@@ -284,8 +217,13 @@ export class DashboardService {
       }
     }
 
-    // 3. Installed Software by Publisher (aggregated in MySQL & cached 60s)
-    const { totalUniqueSoftware, softwareByPublisher } = softwareStats;
+    // 3. Asset Warranty Status distribution
+    const warrantyByStatus = [
+      { name: 'Còn bảo hành', key: 'VALID', value: warrantyValid },
+      { name: 'Sắp hết hạn (≤ 60 ngày)', key: 'EXPIRING', value: warrantyExpiring },
+      { name: 'Hết bảo hành', key: 'EXPIRED', value: warrantyExpired },
+      { name: 'Chưa cập nhật', key: 'UNKNOWN', value: warrantyUnknown },
+    ].filter((x) => x.value > 0);
 
     // 4. Asset Charts
     const byTypeMap = new Map<string, number>();
@@ -569,7 +507,8 @@ export class DashboardService {
         expiredLicenses,
         totalLicenseValue,
         licenseRecordsCount: licenses.length,
-        totalUniqueSoftware,
+        warrantyValid,
+        warrantyUnknown,
       },
       charts: {
         byType,
@@ -577,7 +516,7 @@ export class DashboardService {
         byStatus: Array.from(byStatusMap.entries()).map(([name, value]) => ({ name, value })),
         byYear: Array.from(byYearMap.values()).sort((a, b) => a.year.localeCompare(b.year)),
         movement,
-        softwareByPublisher,
+        warrantyByStatus,
         licenseByStatus: [
           { name: 'Đang hoạt động', key: 'ACTIVE', value: activeLicenses },
           { name: 'Sắp hết hạn', key: 'EXPIRING_SOON', value: expiringLicenses },
