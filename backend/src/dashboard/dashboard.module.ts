@@ -6,11 +6,85 @@ import { JwtAuthGuard, PermissionsGuard, RequirePermissions, CurrentUser, AuthUs
 
 @Injectable()
 export class DashboardService {
+  private softwareStatsCache: {
+    expiresAt: number;
+    totalUniqueSoftware: number;
+    softwareByPublisher: Array<{ name: string; value: number }>;
+  } | null = null;
+
   constructor(private readonly prisma: PrismaService) {}
+
+  private async getSoftwareStatsCached(): Promise<{
+    totalUniqueSoftware: number;
+    softwareByPublisher: Array<{ name: string; value: number }>;
+  }> {
+    const nowMs = Date.now();
+    if (this.softwareStatsCache && this.softwareStatsCache.expiresAt > nowMs) {
+      return {
+        totalUniqueSoftware: this.softwareStatsCache.totalUniqueSoftware,
+        softwareByPublisher: this.softwareStatsCache.softwareByPublisher,
+      };
+    }
+
+    const [bucketRows, uniqueRows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ bucket: string; cnt: bigint | number }>>`
+        WITH latest_snaps AS (
+          SELECT id FROM (
+            SELECT s.id, ROW_NUMBER() OVER (PARTITION BY s.agentId ORDER BY s.collectedAt DESC) AS rn
+            FROM DeviceSnapshot s
+            INNER JOIN DeviceAgent a ON a.id = s.agentId
+            WHERE a.status <> 'REVOKED'
+          ) t WHERE rn = 1
+        )
+        SELECT
+          CASE
+            WHEN LOWER(COALESCE(sw.publisher, '')) LIKE '%microsoft%' THEN 'Microsoft'
+            WHEN LOWER(COALESCE(sw.publisher, '')) LIKE '%adobe%' THEN 'Adobe'
+            WHEN LOWER(COALESCE(sw.publisher, '')) LIKE '%google%' THEN 'Google'
+            WHEN LOWER(COALESCE(sw.publisher, '')) LIKE '%autodesk%' THEN 'Autodesk'
+            ELSE 'Khác'
+          END AS bucket,
+          COUNT(*) AS cnt
+        FROM DeviceSoftware sw
+        INNER JOIN latest_snaps ls ON ls.id = sw.snapshotId
+        GROUP BY bucket
+      `,
+      this.prisma.$queryRaw<Array<{ uniqueCount: bigint | number }>>`
+        WITH latest_snaps AS (
+          SELECT id FROM (
+            SELECT s.id, ROW_NUMBER() OVER (PARTITION BY s.agentId ORDER BY s.collectedAt DESC) AS rn
+            FROM DeviceSnapshot s
+            INNER JOIN DeviceAgent a ON a.id = s.agentId
+            WHERE a.status <> 'REVOKED'
+          ) t WHERE rn = 1
+        )
+        SELECT COUNT(DISTINCT LOWER(sw.displayName)) AS uniqueCount
+        FROM DeviceSoftware sw
+        INNER JOIN latest_snaps ls ON ls.id = sw.snapshotId
+      `,
+    ]);
+
+    const softwareByPublisher = bucketRows
+      .map((r) => ({ name: String(r.bucket), value: Number(r.cnt || 0) }))
+      .filter((r) => r.value > 0)
+      .sort((a, b) => (a.name === 'Khác' ? 1 : b.name === 'Khác' ? -1 : b.value - a.value));
+    const totalUniqueSoftware = Number(uniqueRows?.[0]?.uniqueCount || 0);
+
+    this.softwareStatsCache = {
+      expiresAt: nowMs + 60_000,
+      totalUniqueSoftware,
+      softwareByPublisher,
+    };
+
+    return { totalUniqueSoftware, softwareByPublisher };
+  }
 
   async getOverview(user: AuthUser) {
     const scopeWhere = buildAssetScopeWhere(user);
-    const [assets, licenses, contracts, pendingApproval, pendingConfigChanges, pendingChangesList, offlineSetting, allAgents, alerts, recentChanges, enrollmentTokens] =
+    const offlineSetting = await this.prisma.systemSetting.findUnique({ where: { key: 'agent.offline_threshold_min' } });
+    const offlineCutoff = new Date(Date.now() - (Number(offlineSetting?.value) || 15) * 60_000);
+
+    const [assets, licenses, contracts, pendingApproval, pendingConfigChanges, pendingChangesList, totalAgents, agentsOnline, softwareStats, alerts, recentChanges, enrollmentTokens] =
       await Promise.all([
         this.prisma.asset.findMany({
           where: scopeWhere,
@@ -49,24 +123,16 @@ export class DashboardService {
           orderBy: { detectedAt: 'desc' },
           take: 15,
         }),
-        this.prisma.systemSetting.findUnique({ where: { key: 'agent.offline_threshold_min' } }),
-        this.prisma.deviceAgent.findMany({
+        this.prisma.deviceAgent.count({
           where: { status: { not: 'REVOKED' } },
-          select: {
-            id: true,
-            status: true,
-            lastHeartbeatAt: true,
-            snapshots: {
-              orderBy: { collectedAt: 'desc' },
-              take: 1,
-              select: {
-                id: true,
-                collectedAt: true,
-                software: { select: { displayName: true, publisher: true } },
-              },
-            },
+        }),
+        this.prisma.deviceAgent.count({
+          where: {
+            status: { notIn: ['REVOKED', 'OFFLINE'] },
+            lastHeartbeatAt: { gte: offlineCutoff },
           },
         }),
+        this.getSoftwareStatsCached(),
         this.prisma.alertEvent.findMany({
           orderBy: { detectedAt: 'desc' },
           take: 100,
@@ -106,11 +172,7 @@ export class DashboardService {
       }
     }
 
-    const offlineCutoff = new Date(Date.now() - (Number(offlineSetting?.value) || 15) * 60_000);
-    const agentsOffline = allAgents.filter(
-      (ag) => !ag.lastHeartbeatAt || ag.lastHeartbeatAt < offlineCutoff || ag.status === 'OFFLINE',
-    ).length;
-    const agentsOnline = allAgents.length - agentsOffline;
+    const agentsOffline = Math.max(0, totalAgents - agentsOnline);
 
     // Chỉ đếm các thay đổi cấu hình chờ xác minh (không tính sự kiện đăng ký Agent mới / Discovery)
     const unresolvedConfigAlerts = pendingConfigChanges;
@@ -222,26 +284,8 @@ export class DashboardService {
       }
     }
 
-    // 3. Installed Software by Publisher (from latest agent snapshots)
-    const uniqueSwNames = new Set<string>();
-    const pubCounts = new Map<string, number>();
-    for (const ag of allAgents) {
-      const snap = ag.snapshots[0];
-      if (!snap) continue;
-      for (const sw of snap.software) {
-        uniqueSwNames.add(sw.displayName.toLowerCase());
-        const rawPub = (sw.publisher || '').toLowerCase();
-        let bucket = 'Khác';
-        if (rawPub.includes('microsoft')) bucket = 'Microsoft';
-        else if (rawPub.includes('adobe')) bucket = 'Adobe';
-        else if (rawPub.includes('google')) bucket = 'Google';
-        else if (rawPub.includes('autodesk')) bucket = 'Autodesk';
-        pubCounts.set(bucket, (pubCounts.get(bucket) || 0) + 1);
-      }
-    }
-    const softwareByPublisher = Array.from(pubCounts.entries())
-      .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => (a.name === 'Khác' ? 1 : b.name === 'Khác' ? -1 : b.value - a.value));
+    // 3. Installed Software by Publisher (aggregated in MySQL & cached 60s)
+    const { totalUniqueSoftware, softwareByPublisher } = softwareStats;
 
     // 4. Asset Charts
     const byTypeMap = new Map<string, number>();
@@ -525,7 +569,7 @@ export class DashboardService {
         expiredLicenses,
         totalLicenseValue,
         licenseRecordsCount: licenses.length,
-        totalUniqueSoftware: uniqueSwNames.size,
+        totalUniqueSoftware,
       },
       charts: {
         byType,
