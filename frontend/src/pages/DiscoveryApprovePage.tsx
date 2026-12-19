@@ -83,6 +83,8 @@ export const DiscoveryApprovePage: React.FC = () => {
   );
   const [device, setDevice] = useState<any>(null);
   const [existingAssets, setExistingAssets] = useState<any[]>([]);
+  const [assetsLoaded, setAssetsLoaded] = useState(false);
+  const [loadingAssets, setLoadingAssets] = useState(false);
   const [assetSearch, setAssetSearch] = useState('');
   const [selectedAssetId, setSelectedAssetId] = useState('');
   const [linkReason, setLinkReason] = useState('Cài lại Windows / cài đặt lại Windows Agent');
@@ -141,16 +143,17 @@ export const DiscoveryApprovePage: React.FC = () => {
   const pendingDocTypeRef = useRef<string>('PR');
 
   useEffect(() => {
+    if (!id) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
-    Promise.all([api.get('/discovery/devices'), api.get('/admin/meta'), api.get('/assets')])
-      .then(([devRes, metaRes, assetsRes]) => {
-        const list: any[] = devRes.data || [];
-        const found = list.find((d) => d.id === id) || null;
+    Promise.all([api.get(`/discovery/devices/${id}`), api.get('/admin/meta')])
+      .then(([devRes, metaRes]) => {
+        const found = devRes.data || null;
         const m = metaRes.data || { departments: [], assetTypes: [], locations: [], suppliers: [] };
-        const assetList: any[] = Array.isArray(assetsRes.data) ? assetsRes.data : [];
         setDevice(found);
         setMeta(m);
-        setExistingAssets(assetList);
 
         if (found) {
           const defaultType = m.assetTypes.find((t: any) => t.code === 'PC') || m.assetTypes[0];
@@ -170,10 +173,6 @@ export const DiscoveryApprovePage: React.FC = () => {
           if (found.approvalStatus === 'VERIFY_CONFLICT') {
             setMode('LINK');
           }
-          const matched = assetList.find((a) => getAssetMatchReason(a, found));
-          if (matched) {
-            setSelectedAssetId(matched.id);
-          }
         }
       })
       .catch(() => {
@@ -181,6 +180,29 @@ export const DiscoveryApprovePage: React.FC = () => {
       })
       .finally(() => setLoading(false));
   }, [id]);
+
+  // Lazy-load compact assets list only when LINK mode is active
+  useEffect(() => {
+    if (mode !== 'LINK' || assetsLoaded) return;
+    setLoadingAssets(true);
+    api
+      .get('/assets', { params: { compact: 'true' } })
+      .then((assetsRes) => {
+        const assetList: any[] = Array.isArray(assetsRes.data) ? assetsRes.data : [];
+        setExistingAssets(assetList);
+        setAssetsLoaded(true);
+        if (device) {
+          const matched = assetList.find((a) => getAssetMatchReason(a, device));
+          if (matched) {
+            setSelectedAssetId(matched.id);
+          }
+        }
+      })
+      .catch(() => {
+        setErrorMsg('Không thể tải danh sách tài sản để liên kết.');
+      })
+      .finally(() => setLoadingAssets(false));
+  }, [mode, assetsLoaded, device]);
 
   const sortedAndFilteredAssets = useMemo(() => {
     const q = assetSearch.trim().toLowerCase();
@@ -585,7 +607,11 @@ export const DiscoveryApprovePage: React.FC = () => {
             </div>
 
             <div className="max-h-[340px] overflow-y-auto border border-line rounded-lg divide-y divide-slate-100">
-              {sortedAndFilteredAssets.length === 0 ? (
+              {loadingAssets ? (
+                <div className="p-6 text-center text-sm text-ink-muted">
+                  Đang tải danh sách tài sản...
+                </div>
+              ) : sortedAndFilteredAssets.length === 0 ? (
                 <div className="py-8 text-center text-xs text-ink-muted">
                   Không tìm thấy tài sản phù hợp với từ khóa tìm kiếm.
                 </div>

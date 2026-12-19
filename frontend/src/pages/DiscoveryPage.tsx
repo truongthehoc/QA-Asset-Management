@@ -29,7 +29,10 @@ export const DiscoveryPage: React.FC = () => {
   const [agents, setAgents] = useState<any[]>([]);
   const [networks, setNetworks] = useState<any[]>([]);
   const [scans, setScans] = useState<any[]>([]);
-  const [meta, setMeta] = useState<any>({ departments: [], assetTypes: [], locations: [], suppliers: [] });
+  const [lanScanEnabled, setLanScanEnabled] = useState(false);
+  const [agentsLoaded, setAgentsLoaded] = useState(false);
+  const [networksLoaded, setNetworksLoaded] = useState(false);
+  const [loadingTab, setLoadingTab] = useState(false);
   const [loading, setLoading] = useState(true);
   const [scanningId, setScanningId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -44,21 +47,67 @@ export const DiscoveryPage: React.FC = () => {
   const [netForm, setNetForm] = useState({ name: '', cidr: '', vlan: '', description: '' });
   const [netFormErr, setNetFormErr] = useState('');
 
+  const loadAgents = async (silent = false) => {
+    if (!silent) setLoadingTab(true);
+    try {
+      const agRes = await api.get('/agents');
+      setAgents(agRes.data);
+      setAgentsLoaded(true);
+    } catch (err: any) {
+      if (!silent) {
+        setFeedback({
+          type: 'err',
+          text: err?.response?.data?.message || 'Không thể tải danh sách Agent.',
+        });
+      }
+    } finally {
+      if (!silent) setLoadingTab(false);
+    }
+  };
+
+  const loadNetworksAndScans = async (silent = false) => {
+    if (!silent) setLoadingTab(true);
+    try {
+      const [netRes, scanRes] = await Promise.all([
+        api.get('/discovery/networks'),
+        api.get('/discovery/scans'),
+      ]);
+      setNetworks(netRes.data);
+      setScans(scanRes.data);
+      setNetworksLoaded(true);
+    } catch (err: any) {
+      if (!silent) {
+        setFeedback({
+          type: 'err',
+          text: err?.response?.data?.message || 'Không thể tải danh sách dải mạng LAN.',
+        });
+      }
+    } finally {
+      if (!silent) setLoadingTab(false);
+    }
+  };
+
   const loadAll = async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [devRes, agRes, netRes, scanRes, metaRes] = await Promise.all([
+      const [devRes, cfgRes] = await Promise.all([
         api.get('/discovery/devices'),
-        api.get('/agents'),
-        api.get('/discovery/networks'),
-        api.get('/discovery/scans'),
-        api.get('/admin/meta'),
+        api.get('/discovery/config'),
       ]);
       setDevices(devRes.data);
-      setAgents(agRes.data);
-      setNetworks(netRes.data);
-      setScans(scanRes.data);
-      setMeta(metaRes.data);
+      const isLanEnabled = Boolean(cfgRes.data?.lanScanEnabled);
+      setLanScanEnabled(isLanEnabled);
+
+      const extraTasks: Promise<any>[] = [];
+      if (tab === 'agents' || agentsLoaded) {
+        extraTasks.push(loadAgents(true));
+      }
+      if (isLanEnabled && (tab === 'networks' || networksLoaded)) {
+        extraTasks.push(loadNetworksAndScans(true));
+      }
+      if (extraTasks.length > 0) {
+        await Promise.all(extraTasks);
+      }
     } catch (err: any) {
       if (!silent) {
         setFeedback({
@@ -77,6 +126,14 @@ export const DiscoveryPage: React.FC = () => {
     window.addEventListener('itam:realtime-update', onRealtime);
     return () => window.removeEventListener('itam:realtime-update', onRealtime);
   }, []);
+
+  useEffect(() => {
+    if (tab === 'agents' && !agentsLoaded) {
+      loadAgents();
+    } else if (tab === 'networks' && lanScanEnabled && !networksLoaded) {
+      loadNetworksAndScans();
+    }
+  }, [tab, lanScanEnabled, agentsLoaded, networksLoaded]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -273,7 +330,6 @@ export const DiscoveryPage: React.FC = () => {
   };
 
   const pendingDevices = devices.filter((d) => ['PENDING', 'VERIFY_CONFLICT'].includes(d.approvalStatus));
-  const lanScanEnabled = Boolean(meta?.features?.lanScanEnabled);
 
   useEffect(() => {
     if (!lanScanEnabled && tab === 'networks') {
@@ -284,8 +340,8 @@ export const DiscoveryPage: React.FC = () => {
   const visibleTabs = [
     { id: 'pending', label: `Thiết bị chờ duyệt (${pendingDevices.length})` },
     { id: 'all', label: `Tất cả thiết bị phát hiện (${devices.length})` },
-    { id: 'agents', label: `Agent đã đăng ký (${agents.length})` },
-    ...(lanScanEnabled ? [{ id: 'networks', label: `Quét mạng LAN (${networks.length})` }] : []),
+    { id: 'agents', label: `Agent đã đăng ký${agentsLoaded ? ` (${agents.length})` : ''}` },
+    ...(lanScanEnabled ? [{ id: 'networks', label: `Quét mạng LAN${networksLoaded ? ` (${networks.length})` : ''}` }] : []),
   ];
 
   return (

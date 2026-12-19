@@ -164,6 +164,27 @@ export class AssetsService {
 
     const where = filters.length > 0 ? { AND: filters } : {};
 
+    if (query.compact === 'true' || query.compact === '1') {
+      return this.prisma.asset.findMany({
+        where,
+        select: {
+          id: true,
+          assetCode: true,
+          name: true,
+          status: true,
+          serialNumber: true,
+          hostname: true,
+          manufacturer: true,
+          model: true,
+          assignedUserName: true,
+          assignedEmployee: { select: { id: true, code: true, fullName: true } },
+          usingDepartment: { select: { id: true, code: true, name: true } },
+          assetType: { select: { id: true, code: true, name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+
     const [assets, thresholdSetting] = await Promise.all([
       this.prisma.asset.findMany({
         where,

@@ -47,10 +47,22 @@ export class DiscoveryController {
     return this.discoveryService.runNetworkScan(id, user, body?.mode || 'ARP_PROBE');
   }
 
+  @Get('config')
+  @RequirePermissions('discovery.read')
+  getConfig() {
+    return this.discoveryService.getDiscoveryConfig();
+  }
+
   @Get('devices')
   @RequirePermissions('discovery.read')
   listDevices(@Query() query: any) {
     return this.discoveryService.listDiscoveredDevices(query);
+  }
+
+  @Get('devices/:id')
+  @RequirePermissions('discovery.read')
+  getDevice(@Param('id') id: string) {
+    return this.discoveryService.getDiscoveredDevice(id);
   }
 
   @Post('devices/:id/approve')

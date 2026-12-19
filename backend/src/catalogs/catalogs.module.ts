@@ -1,4 +1,4 @@
-import { Module, Injectable, Controller, Get, Post, Patch, Delete, Param, Body, Query, Res, UseGuards, UseInterceptors, UploadedFile, BadRequestException, ConflictException, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Module, Injectable, OnModuleInit, Controller, Get, Post, Patch, Delete, Param, Body, Query, Res, UseGuards, UseInterceptors, UploadedFile, BadRequestException, ConflictException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { Response } from 'express';
@@ -24,11 +24,36 @@ const DEFAULT_ASSET_STATUSES = [
 ];
 
 @Injectable()
-export class CatalogsService {
+export class CatalogsService implements OnModuleInit {
+  private defaultsEnsured = false;
+  private ensureDefaultsPromise: Promise<void> | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
   ) {}
+
+  async onModuleInit() {
+    await this.ensureDefaultsOnce();
+  }
+
+  private ensureDefaultsOnce(): Promise<void> {
+    if (this.defaultsEnsured) return Promise.resolve();
+    if (!this.ensureDefaultsPromise) {
+      this.ensureDefaultsPromise = Promise.all([
+        this.ensureDefaultAssetStatuses(),
+        this.ensureDefaultSystemSettings(),
+      ])
+        .then(() => {
+          this.defaultsEnsured = true;
+        })
+        .catch((err) => {
+          this.ensureDefaultsPromise = null;
+          throw err;
+        });
+    }
+    return this.ensureDefaultsPromise;
+  }
 
   async ensureDefaultAssetStatuses() {
     const count = await this.prisma.assetStatusCatalog.count();
@@ -146,7 +171,7 @@ export class CatalogsService {
   }
 
   async getAllMeta() {
-    await Promise.all([this.ensureDefaultAssetStatuses(), this.ensureDefaultSystemSettings()]);
+    await this.ensureDefaultsOnce();
     const [departments, locations, categories, assetTypes, assetStatuses, suppliers, roles, permissions, users, employees, lanScanSetting, qrSettings] = await Promise.all([
       this.prisma.department.findMany({
         where: { isActive: true },

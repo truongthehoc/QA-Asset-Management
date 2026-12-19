@@ -277,10 +277,29 @@ export class DiscoveryService {
 
   async listScans() {
     return this.prisma.deviceScan.findMany({
-      include: { network: true },
+      select: {
+        id: true,
+        networkId: true,
+        triggerType: true,
+        triggeredBy: true,
+        status: true,
+        hostsScanned: true,
+        hostsAlive: true,
+        newDevicesFound: true,
+        startedAt: true,
+        completedAt: true,
+        network: true,
+      },
       orderBy: { startedAt: 'desc' },
       take: 50,
     });
+  }
+
+  async getDiscoveryConfig() {
+    const lanSetting = await this.prisma.systemSetting.findUnique({
+      where: { key: 'discovery.lan_scan_enabled' },
+    });
+    return { lanScanEnabled: lanSetting?.value === 'true' };
   }
 
   /**
@@ -471,23 +490,46 @@ export class DiscoveryService {
       where,
       include: {
         agent: {
-          include: {
-            snapshots: {
-              orderBy: { collectedAt: 'desc' },
-              take: 1,
-              include: {
-                processors: true,
-                memoryModules: true,
-                disks: true,
-                operatingSystem: true,
-              },
-            },
+          select: {
+            id: true,
+            agentUid: true,
+            status: true,
+            agentVersion: true,
+            hostname: true,
+            lastIpAddress: true,
+            lastHeartbeatAt: true,
+            lastSnapshotAt: true,
+            assetId: true,
           },
         },
         asset: { select: { id: true, assetCode: true, name: true } },
       },
       orderBy: { lastSeenAt: 'desc' },
     });
+  }
+
+  async getDiscoveredDevice(id: string) {
+    const device = await this.prisma.discoveredDevice.findUnique({
+      where: { id },
+      include: {
+        agent: {
+          select: {
+            id: true,
+            agentUid: true,
+            status: true,
+            agentVersion: true,
+            hostname: true,
+            lastIpAddress: true,
+            lastHeartbeatAt: true,
+            lastSnapshotAt: true,
+            assetId: true,
+          },
+        },
+        asset: { select: { id: true, assetCode: true, name: true } },
+      },
+    });
+    if (!device) throw new NotFoundException('Không tìm thấy thiết bị chờ duyệt.');
+    return device;
   }
 
   /**

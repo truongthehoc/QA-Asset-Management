@@ -400,7 +400,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     const pollStatus = async () => {
       if (!active || document.visibilityState === 'hidden') return;
       try {
-        const res = await api.get('/dashboard');
+        const res = await api.get('/dashboard/badges');
         if (!active) return;
         const kpis = res.data?.kpis || {};
         const nextPending = Number(kpis.pendingApproval || 0);
@@ -459,7 +459,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     };
 
     pollStatus();
-    const timer = window.setInterval(pollStatus, 5000);
+    const timer = window.setInterval(pollStatus, 15000);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') pollStatus();
     };

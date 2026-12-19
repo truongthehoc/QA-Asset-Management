@@ -14,11 +14,13 @@ export class DashboardService {
       await Promise.all([
         this.prisma.asset.findMany({
           where: scopeWhere,
-          include: {
-            assetType: true,
-            usingDepartment: true,
-            purchase: true,
-            agents: true,
+          select: {
+            id: true,
+            status: true,
+            createdAt: true,
+            assetType: { select: { id: true, code: true, name: true } },
+            usingDepartment: { select: { id: true, code: true, name: true } },
+            purchase: { select: { purchasePrice: true, warrantyEndDate: true, purchaseDate: true } },
           },
         }),
         this.prisma.softwareLicense.findMany({
@@ -50,11 +52,18 @@ export class DashboardService {
         this.prisma.systemSetting.findUnique({ where: { key: 'agent.offline_threshold_min' } }),
         this.prisma.deviceAgent.findMany({
           where: { status: { not: 'REVOKED' } },
-          include: {
+          select: {
+            id: true,
+            status: true,
+            lastHeartbeatAt: true,
             snapshots: {
               orderBy: { collectedAt: 'desc' },
               take: 1,
-              include: { software: { select: { displayName: true, publisher: true } } },
+              select: {
+                id: true,
+                collectedAt: true,
+                software: { select: { displayName: true, publisher: true } },
+              },
             },
           },
         }),
@@ -544,6 +553,291 @@ export class DashboardService {
       recentChanges,
     };
   }
+
+  /**
+   * Lightweight endpoint for sidebar badge & notification polling (no full asset/snapshot/software scans).
+   */
+  async getBadges(user: AuthUser) {
+    const scopeWhere = buildAssetScopeWhere(user);
+    const now = new Date();
+    const soon90Days = new Date(now.getTime() + 90 * 86_400_000);
+
+    const [
+      totalAssets,
+      pendingApproval,
+      pendingConfigChanges,
+      offlineSetting,
+      pendingChangesList,
+      alerts,
+      contracts,
+      licenses,
+      enrollmentTokens,
+    ] = await Promise.all([
+      this.prisma.asset.count({ where: scopeWhere }),
+      this.prisma.discoveredDevice.count({
+        where: { approvalStatus: { in: ['PENDING', 'VERIFY_CONFLICT'] } },
+      }),
+      this.prisma.deviceChange.count({ where: { status: 'PENDING' } }),
+      this.prisma.systemSetting.findUnique({ where: { key: 'agent.offline_threshold_min' } }),
+      this.prisma.deviceChange.findMany({
+        where: { status: 'PENDING' },
+        select: {
+          id: true,
+          component: true,
+          severity: true,
+          previousValue: true,
+          newValue: true,
+          detectedAt: true,
+          asset: { select: { id: true, assetCode: true, name: true, hostname: true } },
+          agent: { select: { agentUid: true, hostname: true } },
+        },
+        orderBy: { detectedAt: 'desc' },
+        take: 15,
+      }),
+      this.prisma.alertEvent.findMany({
+        where: {
+          status: { in: ['NEW', 'ACKNOWLEDGED', 'IN_PROGRESS'] },
+          category: { not: 'DISCOVERY' },
+          deviceChangeId: null,
+        },
+        select: {
+          id: true,
+          ruleCode: true,
+          category: true,
+          severity: true,
+          title: true,
+          message: true,
+          source: true,
+          detectedAt: true,
+        },
+        orderBy: { detectedAt: 'desc' },
+        take: 30,
+      }),
+      this.prisma.contract.findMany({
+        where: {
+          status: { notIn: ['TERMINATED', 'DRAFT'] },
+          endDate: { not: null, lte: soon90Days },
+        },
+        select: {
+          id: true,
+          contractCode: true,
+          title: true,
+          supplierName: true,
+          endDate: true,
+          remindDaysBefore: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+        orderBy: { endDate: 'asc' },
+        take: 30,
+      }),
+      this.prisma.softwareLicense.findMany({
+        where: {
+          status: { notIn: ['CANCELLED', 'REVOKED'] },
+          expirationDate: { not: null, lte: new Date(now.getTime() + 30 * 86_400_000) },
+        },
+        select: {
+          id: true,
+          licenseCode: true,
+          name: true,
+          totalSeats: true,
+          contractNumber: true,
+          expirationDate: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+        orderBy: { expirationDate: 'asc' },
+        take: 30,
+      }),
+      this.prisma.enrollmentToken.findMany({
+        select: {
+          id: true,
+          name: true,
+          tokenHash: true,
+          tokenPreview: true,
+          tokenValue: true,
+          maxUses: true,
+          usedCount: true,
+          expiresAt: true,
+          isRevoked: true,
+        },
+        orderBy: [{ expiresAt: 'desc' }, { createdAt: 'desc' }],
+      }),
+    ]);
+
+    const offlineCutoff = new Date(Date.now() - (Number(offlineSetting?.value) || 15) * 60_000);
+    const agentsOnline = await this.prisma.deviceAgent.count({
+      where: {
+        status: { notIn: ['REVOKED', 'OFFLINE'] },
+        lastHeartbeatAt: { gte: offlineCutoff },
+      },
+    });
+
+    const licenseAlerts = licenses.map((lic) => {
+      const seats = Math.max(1, lic.totalSeats || 1);
+      const daysRemaining = lic.expirationDate
+        ? Math.ceil((new Date(lic.expirationDate).getTime() - now.getTime()) / 86_400_000)
+        : 0;
+      const isExpired = daysRemaining < 0;
+      const isUrgent = isExpired || daysRemaining <= 7;
+      return {
+        id: `lic-${lic.id}`,
+        scope: 'LICENSE' as const,
+        severity: (isUrgent ? 'CRITICAL' : 'HIGH') as 'CRITICAL' | 'HIGH',
+        title: isExpired
+          ? `License ${lic.name} đã hết hạn (${Math.abs(daysRemaining)} ngày)`
+          : `License ${lic.name} sắp hết hạn (còn ${daysRemaining} ngày)`,
+        message: `Mã: ${lic.licenseCode} • ${seats} suất${lic.contractNumber ? ` • HĐ: ${lic.contractNumber}` : ''}`,
+        detectedAt: (lic.updatedAt || lic.createdAt).toISOString(),
+        link: `/software/licenses/${lic.id}`,
+        badgeLabel: isUrgent ? 'Ưu tiên' : 'Cảnh báo',
+      };
+    });
+
+    const openAssetAlerts = alerts
+      .filter((al) => al.ruleCode !== 'DEVICE_NEW_DISCOVERED' && al.source !== 'AGENT_ENROLLMENT')
+      .map((al) => ({
+        id: al.id,
+        scope: 'ASSET' as const,
+        severity: al.severity,
+        title: al.title,
+        message: al.message,
+        detectedAt: al.detectedAt.toISOString(),
+        link: `/alerts?tab=alerts&alertId=${al.id}`,
+        badgeLabel:
+          al.severity === 'CRITICAL'
+            ? 'Ưu tiên'
+            : al.severity === 'HIGH' || al.severity === 'MEDIUM'
+              ? 'Cảnh báo'
+              : 'Thông tin',
+      }));
+
+    const contractAlerts: Array<{
+      id: string;
+      scope: 'CONTRACT';
+      severity: 'CRITICAL' | 'HIGH';
+      title: string;
+      message: string;
+      detectedAt: string;
+      link: string;
+      badgeLabel: string;
+    }> = [];
+    for (const c of contracts) {
+      if (!c.endDate) continue;
+      const diffDays = Math.ceil((new Date(c.endDate).getTime() - now.getTime()) / 86_400_000);
+      const remindDays = Math.max(1, c.remindDaysBefore ?? 30);
+      if (diffDays <= remindDays) {
+        const isExpired = diffDays < 0;
+        const isUrgent = isExpired || diffDays <= 7;
+        contractAlerts.push({
+          id: `contract-${c.id}`,
+          scope: 'CONTRACT',
+          severity: isUrgent ? 'CRITICAL' : 'HIGH',
+          title: isExpired
+            ? `Hợp đồng ${c.contractCode} đã hết hạn (${Math.abs(diffDays)} ngày)`
+            : `Nhắc hẹn hợp đồng ${c.contractCode} sắp hết hạn (còn ${diffDays} ngày)`,
+          message: `${c.title}${c.supplierName ? ` • NCC: ${c.supplierName}` : ''}`,
+          detectedAt: (c.updatedAt || c.createdAt).toISOString(),
+          link: `/contracts/${c.id}`,
+          badgeLabel: isUrgent ? 'Ưu tiên' : 'Nhắc hẹn',
+        });
+      }
+    }
+
+    const configChangeAlerts = pendingChangesList.map((ch) => ({
+      id: `change-${ch.id}`,
+      scope: 'CHANGE' as const,
+      severity: ch.severity || 'HIGH',
+      title: `Thay đổi ${ch.component} trên ${ch.asset?.assetCode || ch.agent?.hostname || 'thiết bị'}`,
+      message: `${ch.previousValue || '—'} → ${ch.newValue || '—'}`,
+      detectedAt: ch.detectedAt.toISOString(),
+      link: `/alerts?tab=changes&changeId=${ch.id}`,
+      badgeLabel: 'Chờ xác minh',
+    }));
+
+    const agentAlerts: Array<{
+      id: string;
+      scope: 'AGENT';
+      severity: 'CRITICAL' | 'HIGH' | 'MEDIUM';
+      title: string;
+      message: string;
+      detectedAt: string;
+      link: string;
+      badgeLabel: string;
+    }> = [];
+    const demoTokenHash = crypto.createHash('sha256').update('ENROLL-ITAM-2026-INTERNAL').digest('hex');
+    const activeAgentTokens = enrollmentTokens.filter(
+      (t) =>
+        !t.isRevoked &&
+        t.expiresAt > now &&
+        (!t.maxUses || t.usedCount < t.maxUses) &&
+        Boolean(t.tokenValue || t.tokenHash === demoTokenHash || t.tokenPreview === 'ENROLL-ITAM-...INTERNAL'),
+    );
+    if (activeAgentTokens.length === 0) {
+      const nonRevokedTokens = enrollmentTokens.filter((t) => !t.isRevoked);
+      const expiredToken = nonRevokedTokens.find((t) => t.expiresAt <= now);
+      const exhaustedToken = nonRevokedTokens.find((t) => t.maxUses && t.usedCount >= t.maxUses);
+      if (expiredToken) {
+        agentAlerts.push({
+          id: `agent-token-expired-${expiredToken.id}-${expiredToken.expiresAt.getTime()}`,
+          scope: 'AGENT',
+          severity: 'CRITICAL',
+          title: `Gói tải Agent đã hết hạn (${expiredToken.name})`,
+          message: `Enrollment Token hết hiệu lực ngày ${expiredToken.expiresAt.toLocaleDateString('vi-VN')} — không thể tải nhanh hoặc cài mới Agent.`,
+          detectedAt: expiredToken.expiresAt.toISOString(),
+          link: '/admin/agent-management',
+          badgeLabel: 'Hết hạn',
+        });
+      } else if (exhaustedToken) {
+        agentAlerts.push({
+          id: `agent-token-exhausted-${exhaustedToken.id}-${exhaustedToken.usedCount}`,
+          scope: 'AGENT',
+          severity: 'HIGH',
+          title: `Token cài đặt Agent đã hết lượt (${exhaustedToken.name})`,
+          message: `Đã dùng ${exhaustedToken.usedCount}/${exhaustedToken.maxUses} lượt đăng ký — cần tạo Token mới để tải nhanh Agent.`,
+          detectedAt: now.toISOString(),
+          link: '/admin/agent-management',
+          badgeLabel: 'Hết lượt',
+        });
+      } else {
+        agentAlerts.push({
+          id: 'agent-token-missing',
+          scope: 'AGENT',
+          severity: 'HIGH',
+          title: 'Chưa có Token hiệu lực để tải Agent',
+          message: 'Tất cả Enrollment Token đã thu hồi hoặc chưa khởi tạo — vui lòng cấp Token mới.',
+          detectedAt: now.toISOString(),
+          link: '/admin/agent-management',
+          badgeLabel: 'Cần cấp mới',
+        });
+      }
+    } else {
+      const primaryToken = activeAgentTokens[0];
+      const daysLeft = Math.ceil((primaryToken.expiresAt.getTime() - now.getTime()) / 86_400_000);
+      if (daysLeft <= 7) {
+        agentAlerts.push({
+          id: `agent-token-expiring-${primaryToken.id}-${daysLeft}`,
+          scope: 'AGENT',
+          severity: daysLeft <= 2 ? 'HIGH' : 'MEDIUM',
+          title: `Token tải Agent sắp hết hạn (còn ${daysLeft} ngày)`,
+          message: `Đợt "${primaryToken.name}" hết hạn ngày ${primaryToken.expiresAt.toLocaleDateString('vi-VN')}. Hãy chuẩn bị cấp Token mới.`,
+          detectedAt: now.toISOString(),
+          link: '/admin/agent-management',
+          badgeLabel: 'Sắp hết hạn',
+        });
+      }
+    }
+
+    return {
+      kpis: {
+        totalAssets,
+        pendingApproval,
+        unresolvedConfigAlerts: pendingConfigChanges,
+        agentsOnline,
+      },
+      alertCenter: [...agentAlerts, ...configChangeAlerts, ...contractAlerts, ...licenseAlerts, ...openAssetAlerts].slice(0, 30),
+    };
+  }
 }
 
 @ApiTags('Dashboard')
@@ -557,6 +851,12 @@ export class DashboardController {
   @RequirePermissions('dashboard.read')
   getOverview(@CurrentUser() user: AuthUser) {
     return this.service.getOverview(user);
+  }
+
+  @Get('badges')
+  @RequirePermissions('dashboard.read')
+  getBadges(@CurrentUser() user: AuthUser) {
+    return this.service.getBadges(user);
   }
 }
 

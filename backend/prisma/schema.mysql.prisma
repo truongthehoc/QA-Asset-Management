@@ -272,6 +272,9 @@ model Asset {
   alerts                AlertEvent[]
   inventoryItems        InventoryItem[]
   discoveredDevices     DiscoveredDevice[]
+
+  @@index([status, createdAt])
+  @@index([createdAt])
 }
 
 model AssetPurchase {
@@ -555,6 +558,9 @@ model DeviceAgent {
   heartbeats        DeviceHeartbeat[]
   commands          AgentCommand[]
   alerts            AlertEvent[]
+
+  @@index([status, lastHeartbeatAt])
+  @@index([assetId])
 }
 
 model DiscoveredDevice {
@@ -587,6 +593,9 @@ model DiscoveredDevice {
 
   agent            DeviceAgent? @relation(fields: [agentId], references: [id])
   asset            Asset?       @relation(fields: [assetId], references: [id])
+
+  @@index([approvalStatus, lastSeenAt])
+  @@index([lastSeenAt])
 }
 
 model DeviceSnapshot {
@@ -624,6 +633,8 @@ model DeviceSnapshot {
   software         DeviceSoftware[]
   baselines        DeviceBaseline[]
   changes          DeviceChange[]
+
+  @@index([agentId, collectedAt])
 }
 
 model DeviceProcessor {
@@ -776,6 +787,9 @@ model DeviceChange {
   snapshot       DeviceSnapshot  @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
   verifiedBy     User?           @relation("ChangeVerifier", fields: [verifiedById], references: [id])
   alerts         AlertEvent[]
+
+  @@index([status, detectedAt])
+  @@index([assetId, status])
 }
 
 model DeviceHeartbeat {
@@ -789,6 +803,8 @@ model DeviceHeartbeat {
   receivedAt     DateTime    @default(now())
 
   agent          DeviceAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, receivedAt])
 }
 
 // ============================================================================
@@ -874,6 +890,10 @@ model AlertEvent {
   agent            DeviceAgent?           @relation(fields: [agentId], references: [id], onDelete: SetNull)
   deviceChange     DeviceChange?          @relation(fields: [deviceChangeId], references: [id], onDelete: SetNull)
   acknowledgements AlertAcknowledgement[]
+
+  @@index([assetId, status])
+  @@index([status, detectedAt])
+  @@index([detectedAt])
 }
 
 model AlertAcknowledgement {
