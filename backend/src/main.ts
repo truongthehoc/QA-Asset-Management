@@ -1,7 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
-import compression from 'compression';
+import * as compression from 'compression';
 import { json, urlencoded } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { AppModule } from './app.module';
